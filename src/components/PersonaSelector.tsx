@@ -105,7 +105,7 @@ export const PersonaSelector: React.FC<PersonaSelectorProps> = ({
           >
             {isLiveLocationActive && (
               <option value="__gps__">
-                Live GPS: {activeLocationLabel}
+                {/^GPS\s*\(/i.test(activeLocationLabel) ? activeLocationLabel : `Live GPS: ${activeLocationLabel}`}
               </option>
             )}
             {INDIAN_MONITORED_CITIES.map((c) => (

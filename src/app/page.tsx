@@ -18,7 +18,6 @@ import { useAirQualityDashboard } from '@/hooks/useAirQualityDashboard';
 export default function Dashboard() {
   const {
     locationMode,
-    liveCoords,
     activeLocationLabel,
     airQuality,
     userContext,
@@ -29,6 +28,9 @@ export default function Dashboard() {
     isLocating,
     autoRefreshEnabled,
     errorNotice,
+    telemetryError,
+    planError,
+    setTelemetryError,
     setAutoRefreshEnabled,
     setErrorNotice,
     selectCity,
@@ -37,6 +39,8 @@ export default function Dashboard() {
     regeneratePlan,
     refreshAQI,
   } = useAirQualityDashboard();
+  const notice = errorNotice ?? (airQuality ? telemetryError : null);
+  const isWaitingForTelemetry = isLocating || isLoadingAQI || !telemetryError;
 
   return (
     <div className="flex-1 flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 selection:bg-slate-800 selection:text-white transition-colors">
@@ -48,12 +52,12 @@ export default function Dashboard() {
       <PersistentBanner
         airQuality={airQuality}
         isLoading={isLoadingAQI}
-        onRefresh={() => refreshAQI(true)}
+        onRefresh={() => refreshAQI()}
         autoRefreshEnabled={autoRefreshEnabled}
         onToggleAutoRefresh={() => setAutoRefreshEnabled((prev) => !prev)}
       />
 
-      {errorNotice && (
+      {notice && (
         <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-4">
           <div
             className="bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 rounded-xl px-4 py-3 flex items-center justify-between text-xs shadow-sm"
@@ -61,11 +65,11 @@ export default function Dashboard() {
           >
             <div className="flex items-center space-x-2">
               <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0" aria-hidden="true" />
-              <span className="font-medium">{errorNotice}</span>
+              <span className="font-medium">{notice}</span>
             </div>
             <button
               type="button"
-              onClick={() => setErrorNotice(null)}
+              onClick={() => errorNotice ? setErrorNotice(null) : setTelemetryError(null)}
               className="text-amber-700 dark:text-amber-300 hover:text-amber-900 dark:hover:text-white p-1 rounded-md"
               aria-label="Dismiss alert"
             >
@@ -78,10 +82,9 @@ export default function Dashboard() {
       <main id="dashboard-main" tabIndex={-1} className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-7">
         <LocationQuickBar
           activeCity={activeLocationLabel}
-          coordinates={liveCoords}
           onUseLiveLocation={detectLiveLocation}
           isLocating={isLocating}
-          isLiveLocationActive={locationMode === 'gps' && liveCoords !== null}
+          isLiveLocationActive={locationMode === 'gps'}
         />
 
         {/* SECTION 1: Balanced Atmospheric Bento Grid */}
@@ -128,30 +131,35 @@ export default function Dashboard() {
             </div>
           </div>
         ) : (
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-10 text-center">
-            {!isLoadingPlan && errorNotice ? (
-              <div className="space-y-3">
-                <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-                  Could not load initial atmospheric telemetry.
+          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 text-center">
+            {isWaitingForTelemetry ? (
+              <p role="status" className="text-sm text-slate-600 dark:text-slate-300">
+                Loading air-quality readings…
+              </p>
+            ) : (
+              <>
+                <p role="alert" className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                  {telemetryError}
                 </p>
                 <button
                   type="button"
-                  onClick={regeneratePlan}
-                  className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-teal-700 text-white text-xs font-semibold hover:bg-slate-800 dark:hover:bg-teal-500 transition-colors"
+                  onClick={() => refreshAQI('recovery')}
+                  className="mt-3 px-4 py-2 rounded-xl bg-slate-900 dark:bg-teal-700 text-white text-xs font-semibold hover:bg-slate-800 dark:hover:bg-teal-800 focus-visible:ring-2 focus-visible:ring-teal-600"
                 >
-                  Retry Connection
+                  Retry air quality
                 </button>
-              </div>
-            ) : (
-              <span className="text-sm font-semibold text-slate-500 dark:text-slate-400 motion-safe:animate-pulse">
-                Synchronizing with Atmospheric Telemetry...
-              </span>
+              </>
             )}
-          </div>
+          </section>
         )}
 
         {/* SECTION 2: Household Persona & Routine Context Form */}
         <div className="pt-2">
+          {planError && airQuality && (
+            <p role="status" className="mb-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 p-3 text-sm text-amber-900 dark:text-amber-200">
+              {planError}
+            </p>
+          )}
           <PersonaSelector
             userContext={userContext}
             activeLocationLabel={activeLocationLabel}
@@ -161,7 +169,7 @@ export default function Dashboard() {
             onGenerate={regeneratePlan}
             isLoading={isLoadingPlan}
             isLocating={isLocating}
-            isLiveLocationActive={locationMode === 'gps' && liveCoords !== null}
+            isLiveLocationActive={locationMode === 'gps'}
           />
         </div>
 
