@@ -3,7 +3,7 @@
 import React, { useEffect, useId, useState } from 'react';
 import { getAQITheme } from '@/lib/constants';
 import { usePrefersReducedMotion } from '@/lib/use-reduced-motion';
-import { AQICategory } from '@/types/aqi';
+import { AQIBand, AQICategory } from '@/types/aqi';
 
 export const MAX_AQI_SCALE = 500;
 const START_ANGLE = 240; // 8 o'clock (symmetric 240° arc centered at 12 o'clock)
@@ -11,8 +11,10 @@ const END_ANGLE = 480;   // 4 o'clock
 const SWEEP_ANGLE = END_ANGLE - START_ANGLE;
 
 interface AQIRadialGaugeProps {
-  aqi: number;
+  aqi: number | null;
   category: AQICategory;
+  aqiBand?: AQIBand;
+  scaleLabel?: string;
   size?: number;
 }
 
@@ -37,16 +39,21 @@ function polarToCartesian(centerX: number, centerY: number, r: number, angleInDe
 /**
  * Computes clamped progress, static clockwise SVG arc geometry, and stroke-dashoffset metrics.
  */
-export function computeGaugeMetrics(aqi: number, size = 200, strokeWidth = 14): GaugeMetrics {
+export function computeGaugeMetrics(
+  aqi: number | null,
+  size = 200,
+  strokeWidth = 14
+): GaugeMetrics {
   const safeSize = Number.isFinite(size) && size > strokeWidth ? size : 200;
   const radius = (safeSize - strokeWidth) / 2;
   const center = safeSize / 2;
   const circumference = 2 * Math.PI * radius;
   const arcLength = (SWEEP_ANGLE / 360) * circumference;
 
-  const clampedAQI = Number.isFinite(aqi)
-    ? Math.min(Math.max(aqi, 0), MAX_AQI_SCALE)
-    : 0;
+  const clampedAQI =
+    aqi !== null && Number.isFinite(aqi)
+      ? Math.min(Math.max(aqi, 0), MAX_AQI_SCALE)
+      : 0;
   const progress = Math.min(Math.max(clampedAQI / MAX_AQI_SCALE, 0), 1);
   const targetOffset = Math.min(Math.max(arcLength * (1 - progress), 0), arcLength);
 
@@ -81,10 +88,12 @@ export function computeGaugeMetrics(aqi: number, size = 200, strokeWidth = 14): 
 export const AQIRadialGauge: React.FC<AQIRadialGaugeProps> = ({
   aqi,
   category,
+  aqiBand,
+  scaleLabel = 'AQI Index',
   size = 200,
 }) => {
   const gradientId = useId();
-  const theme = getAQITheme(category);
+  const theme = getAQITheme(category, aqiBand);
   const strokeWidth = 14;
   const metrics = computeGaugeMetrics(aqi, size, strokeWidth);
 
@@ -120,12 +129,13 @@ export const AQIRadialGauge: React.FC<AQIRadialGaugeProps> = ({
     };
   }, [targetKey, metrics.targetOffset, prefersReducedMotion]);
 
-  const displayAQI = Number.isFinite(aqi) ? Math.max(0, Math.round(aqi)) : 0;
+  const displayAQI =
+    aqi !== null && Number.isFinite(aqi) ? Math.max(0, Math.round(aqi)) : 'N/A';
 
   return (
     <div
       role="img"
-      aria-label={`Indian AQI ${displayAQI}, ${category}`}
+      aria-label={`${scaleLabel}: ${displayAQI}, ${category}`}
       className="relative flex flex-col items-center justify-center select-none"
       style={{ width: size, height: size }}
     >
@@ -167,15 +177,15 @@ export const AQIRadialGauge: React.FC<AQIRadialGaugeProps> = ({
         />
       </svg>
 
-      <div className="absolute inset-0 flex flex-col items-center justify-center text-center pt-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-          Indian AQI
+      <div className="absolute inset-0 flex flex-col items-center justify-center text-center pt-2 px-3">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 leading-tight max-w-[130px] line-clamp-2">
+          {scaleLabel}
         </span>
-        <span className="text-5xl font-black text-slate-900 dark:text-white font-mono tabular-nums tracking-tighter leading-none mt-1">
+        <span className="text-4xl font-black text-slate-900 dark:text-white font-mono tabular-nums tracking-tighter leading-none mt-1">
           {displayAQI}
         </span>
         <span
-          className={`text-xs font-semibold px-2.5 py-0.5 rounded-full mt-2 border ${theme.pillBg} ${theme.pillText} ${theme.pillBorder}`}
+          className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full mt-2 border text-center leading-tight max-w-[155px] ${theme.pillBg} ${theme.pillText} ${theme.pillBorder}`}
         >
           {category}
         </span>

@@ -3,11 +3,12 @@
 import React, { useEffect, useRef } from 'react';
 import { getAQITheme } from '@/lib/constants';
 import { useIsMounted, usePrefersReducedMotion } from '@/lib/use-reduced-motion';
-import { AQICategory } from '@/types/aqi';
+import { AQIBand, AQICategory } from '@/types/aqi';
 
 interface AtmosphericParticleSphereProps {
-  aqi: number;
+  aqi: number | null;
   category: AQICategory;
+  aqiBand?: AQIBand;
   size?: number;
 }
 
@@ -22,12 +23,14 @@ interface Particle3D {
 export const AtmosphericParticleSphere: React.FC<AtmosphericParticleSphereProps> = ({
   aqi,
   category,
+  aqiBand,
   size = 220,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const prefersReducedMotion = usePrefersReducedMotion();
   const mounted = useIsMounted();
-  const theme = getAQITheme(category);
+  const theme = getAQITheme(category, aqiBand);
+  const safeAqi = aqi !== null && Number.isFinite(aqi) ? aqi : 50;
 
   useEffect(() => {
     if (!mounted || prefersReducedMotion) return;
@@ -44,9 +47,9 @@ export const AtmosphericParticleSphere: React.FC<AtmosphericParticleSphereProps>
     canvas.height = size * dpr;
     ctx.scale(dpr, dpr);
 
-    // Particle density and speed calibrated to AQI
-    const particleCount = Math.min(130, Math.max(35, Math.round(aqi * 0.28)));
-    const rotationSpeed = Math.min(0.016, 0.004 + (aqi / 500) * 0.012);
+    // Particle density and speed calibrated safely
+    const particleCount = Math.min(130, Math.max(35, Math.round(safeAqi * 0.28)));
+    const rotationSpeed = Math.min(0.016, 0.004 + (safeAqi / 500) * 0.012);
     const sphereRadius = size * 0.38;
     const center = size / 2;
 
@@ -131,7 +134,7 @@ export const AtmosphericParticleSphere: React.FC<AtmosphericParticleSphereProps>
     return () => {
       cancelAnimationFrame(animationFrameId);
     };
-  }, [mounted, prefersReducedMotion, aqi, theme.hex, size]);
+  }, [mounted, prefersReducedMotion, safeAqi, theme.hex, size]);
 
   return (
     <div

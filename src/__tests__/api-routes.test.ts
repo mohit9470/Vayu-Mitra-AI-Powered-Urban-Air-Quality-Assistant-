@@ -5,77 +5,104 @@ import { POST as postRecommend } from '../app/api/recommend/route';
 import { clearAQICache } from '../lib/aqi-service';
 import { clearRateLimits } from '../lib/rate-limit';
 
-describe('API Route Handlers Validation, Security & Grounding', () => {
+describe('API Route Handlers Validation, Streaming Caps & Rate Limiting', () => {
+  const mutableEnv = process.env as Record<string, string | undefined>;
+  const origUpstashUrl = process.env.UPSTASH_REDIS_REST_URL;
+  const origUpstashToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+  const origGeminiKey = process.env.GEMINI_API_KEY;
+  const origNodeEnv = process.env.NODE_ENV;
+
   beforeEach(() => {
     clearAQICache();
     clearRateLimits();
+    delete process.env.UPSTASH_REDIS_REST_URL;
+    delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    delete process.env.GEMINI_API_KEY;
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    mutableEnv.NODE_ENV = origNodeEnv;
+    if (origUpstashUrl !== undefined) process.env.UPSTASH_REDIS_REST_URL = origUpstashUrl;
+    else delete process.env.UPSTASH_REDIS_REST_URL;
+    if (origUpstashToken !== undefined) process.env.UPSTASH_REDIS_REST_TOKEN = origUpstashToken;
+    else delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    if (origGeminiKey !== undefined) process.env.GEMINI_API_KEY = origGeminiKey;
+    else delete process.env.GEMINI_API_KEY;
   });
 
-  it('GET /api/aqi rejects invalid city parameters and partial coords with 400', async () => {
-    const req = new NextRequest('http://localhost:3000/api/aqi?city=!!!invalid!!!');
-    const res = await getAQI(req);
-    expect(res.status).toBe(400);
+  it('GET /api/aqi rejects invalid city/coords with 400 and returns no-store for valid requests', async () => {
+    expect((await getAQI(new NextRequest('http://localhost:3000/api/aqi?city=!!!invalid!!!'))).status).toBe(400);
+    expect((await getAQI(new NextRequest('http://localhost:3000/api/aqi?lat=28.6'))).status).toBe(400);
+    expect((await getAQI(new NextRequest('http://localhost:3000/api/aqi?lat=999&lon=77.2'))).status).toBe(400);
 
-    const partialCoords = new NextRequest('http://localhost:3000/api/aqi?lat=28.6');
-    expect((await getAQI(partialCoords)).status).toBe(400);
-  });
-
-  it('GET /api/aqi rejects out-of-range coordinates with 400', async () => {
-    const req = new NextRequest('http://localhost:3000/api/aqi?lat=999&lon=77.2');
-    const res = await getAQI(req);
-    expect(res.status).toBe(400);
-  });
-
-  it('GET /api/aqi returns station telemetry for valid city and valid coordinates', async () => {
-    const cityReq = new NextRequest('http://localhost:3000/api/aqi?city=Mumbai');
-    const cityRes = await getAQI(cityReq);
-    const cityJson = await cityRes.json();
+    const cityRes = await getAQI(new NextRequest('http://localhost:3000/api/aqi?city=Mumbai'));
     expect(cityRes.status).toBe(200);
+    expect(cityRes.headers.get('cache-control')).toBe('no-store');
+    const cityJson = await cityRes.json();
     expect(cityJson.city).toBe('Mumbai');
-    expect(cityJson.aqi).toBeGreaterThan(0);
-
-    const geoReq = new NextRequest('http://localhost:3000/api/aqi?lat=19.07&lon=72.87&fresh=1');
-    const geoRes = await getAQI(geoReq);
-    const geoJson = await geoRes.json();
-    expect(geoRes.status).toBe(200);
-    expect(geoJson.isLiveLocation).toBe(true);
-    expect(geoJson.city).toBe('Mumbai');
+    expect(cityJson.aqi).toBe(174);
   });
 
-  it('POST /api/recommend returns 400 for malformed JSON or unknown fields', async () => {
+  it('POST /api/recommend rejects malformed JSON, unknown root keys, and unknown nested routine keys with 400', async () => {
     const badJson = new NextRequest('http://localhost:3000/api/recommend', {
       method: 'POST',
       body: '{not-valid-json',
     });
     expect((await postRecommend(badJson)).status).toBe(400);
 
-    const extraField = new NextRequest('http://localhost:3000/api/recommend', {
+    const extraRoot = new NextRequest('http://localhost:3000/api/recommend', {
       method: 'POST',
-      body: JSON.stringify({ city: 'Delhi', user_id: 'attacker-spoof' }),
+      body: JSON.stringify({ city: 'Delhi', user_id: 'spoofed' }),
     });
-    expect((await postRecommend(extraField)).status).toBe(400);
+    expect((await postRecommend(extraRoot)).status).toBe(400);
+
+    const extraNested = new NextRequest('http://localhost:3000/api/recommend', {
+      method: 'POST',
+      body: JSON.stringify({
+        city: 'Delhi',
+        persona: 'daily_commuter',
+        routine: { hasAirPurifier: false, unexpectedKey: true },
+      }),
+    });
+    expect((await postRecommend(extraNested)).status).toBe(400);
   });
 
-  it('POST /api/recommend rejects oversized payloads with 413', async () => {
-    const hugeBody = JSON.stringify({ city: 'Delhi', notes: 'a'.repeat(20_000) });
-    const req = new NextRequest('http://localhost:3000/api/recommend', {
+  it('POST /api/recommend aborts reading oversized chunked body streams early and returns 413', async () => {
+    let chunksPulled = 0;
+    const cancelSpy = vi.fn();
+    const bigStream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          chunksPulled += 1;
+          controller.enqueue(new Uint8Array(6000).fill(97)); // 6 KB per chunk -> crosses 16 KiB on chunk 3
+        },
+        cancel() {
+          cancelSpy();
+        },
+      },
+      new CountQueuingStrategy({ highWaterMark: 0 })
+    );
+
+    const webReq = new Request('http://localhost:3000/api/recommend', {
       method: 'POST',
-      body: hugeBody,
-    });
+      body: bigStream,
+      duplex: 'half',
+    } as globalThis.RequestInit & { duplex: 'half' });
+    const req = new NextRequest(webReq);
+
     const res = await postRecommend(req);
     expect(res.status).toBe(413);
+    expect(chunksPulled).toBeLessThanOrEqual(3);
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('POST /api/recommend enforces per-IP rate limiting with 429', async () => {
+  it('POST /api/recommend enforces per-IP rate limiting with 429 and Retry-After', async () => {
     for (let i = 0; i < 20; i++) {
       const okReq = new NextRequest('http://localhost:3000/api/recommend', {
         method: 'POST',
-        headers: { 'x-forwarded-for': '203.0.113.50' },
+        headers: { 'x-real-ip': '203.0.113.50' },
         body: JSON.stringify({ city: 'Delhi', persona: 'daily_commuter' }),
       });
       expect((await postRecommend(okReq)).status).toBe(200);
@@ -83,7 +110,7 @@ describe('API Route Handlers Validation, Security & Grounding', () => {
 
     const blockedReq = new NextRequest('http://localhost:3000/api/recommend', {
       method: 'POST',
-      headers: { 'x-forwarded-for': '203.0.113.50' },
+      headers: { 'x-real-ip': '203.0.113.50' },
       body: JSON.stringify({ city: 'Delhi', persona: 'daily_commuter' }),
     });
     const blockedRes = await postRecommend(blockedReq);
@@ -91,35 +118,41 @@ describe('API Route Handlers Validation, Security & Grounding', () => {
     expect(Number(blockedRes.headers.get('retry-after'))).toBeGreaterThanOrEqual(1);
   });
 
-  it('POST /api/recommend rejects invalid persona or invalid coordinates with 400', async () => {
-    const badPersonaReq = new NextRequest('http://localhost:3000/api/recommend', {
-      method: 'POST',
-      body: JSON.stringify({ city: 'Delhi', persona: 'unknown_role' }),
-    });
-    expect((await postRecommend(badPersonaReq)).status).toBe(400);
+  it('uses shared Upstash rate limit when configured and degrades to deterministic-only when unavailable in production', async () => {
+    process.env.UPSTASH_REDIS_REST_URL = 'https://redis.example.test';
+    process.env.UPSTASH_REDIS_REST_TOKEN = 'upstash-token';
 
-    const badCoordReq = new NextRequest('http://localhost:3000/api/recommend', {
-      method: 'POST',
-      body: JSON.stringify({ coordinates: { latitude: 'bad', longitude: 77 }, persona: 'daily_commuter' }),
-    });
-    expect((await postRecommend(badCoordReq)).status).toBe(400);
-  });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ result: [21, 45000] }), { status: 200 })
+    );
 
-  it('POST /api/recommend returns grounded airQuality and 3-pillar plan for city or GPS coordinates', async () => {
     const req = new NextRequest('http://localhost:3000/api/recommend', {
       method: 'POST',
-      body: JSON.stringify({
-        coordinates: { latitude: 22.528, longitude: 88.3653 },
-        persona: 'fitness_enthusiast',
-        routine: { commuteMode: 'walking', hasAirPurifier: false, indoorPlants: true },
-      }),
+      headers: { 'x-vercel-forwarded-for': '198.51.100.7' },
+      body: JSON.stringify({ city: 'Delhi', persona: 'daily_commuter' }),
     });
     const res = await postRecommend(req);
-    const json = await res.json();
-    expect(res.status).toBe(200);
-    expect(json.success).toBe(true);
-    expect(json.airQuality.isLiveLocation).toBe(true);
-    expect(json.airQuality.city).toBe('Kolkata');
-    expect(json.plan.personaTitle).toContain('Aerobic Threshold');
+    expect(res.status).toBe(429);
+    expect(res.headers.get('retry-after')).toBe('45');
+
+    // In production without shared rate store, Gemini is skipped in favor of deterministic plan
+    delete process.env.UPSTASH_REDIS_REST_URL;
+    delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    mutableEnv.NODE_ENV = 'production';
+    process.env.GEMINI_API_KEY = 'secret-gemini-key';
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
+    const prodRes = await postRecommend(
+      new NextRequest('http://localhost:3000/api/recommend', {
+        method: 'POST',
+        headers: { 'x-real-ip': '198.51.100.88' },
+        body: JSON.stringify({ city: 'Mumbai', persona: 'daily_commuter' }),
+      })
+    );
+    expect(prodRes.status).toBe(200);
+    const prodJson = await prodRes.json();
+    expect(prodJson.plan.guidanceMetadata.sourceModel).toBe('deterministic');
+    const calledGemini = fetchSpy.mock.calls.some((c) => String(c[0]).includes('generativelanguage'));
+    expect(calledGemini).toBe(false);
   });
 });

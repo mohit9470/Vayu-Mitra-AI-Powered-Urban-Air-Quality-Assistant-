@@ -2,20 +2,17 @@
 
 ## Supported Versions
 
-Use this section to tell people about which versions of your project are
-currently being supported with security updates.
+Security updates target the current `main` release line on Node.js `24.x` LTS and Next.js `16.4.x`.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 5.1.x   | :white_check_mark: |
-| 5.0.x   | :x:                |
-| 4.0.x   | :white_check_mark: |
-| < 4.0   | :x:                |
+| Version / Branch | Supported |
+| ---------------- | --------- |
+| `main` (Next 16) | Yes       |
+| Earlier releases | No        |
 
 ## Reporting a Vulnerability
 
-Use this section to tell people how to report a vulnerability.
+Do **not** open a public GitHub issue with exploit details or leaked credentials.
 
-Tell them where to go, how often they can expect to get an update on a
-reported vulnerability, what to expect if the vulnerability is accepted or
-declined, etc.
+1. Use GitHub **Private Vulnerability Reporting** on the repository if enabled, or contact the repository maintainer directly via the GitHub profile linked in `package.json` / repository metadata.
+2. Include reproduction steps, affected endpoint or file path, and potential impact.
+3. Initial triage aims to acknowledge reports within 5 business days and issue fixes on a prioritized release branch once verified.

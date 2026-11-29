@@ -1,62 +1,87 @@
 import React, { useState } from 'react';
 import { ShieldAlert, Baby, HeartPulse, Activity } from 'lucide-react';
+import { AirQualityData } from '@/types/aqi';
 
 interface VulnerableGroupCardProps {
-  aqi: number;
+  airQuality: AirQualityData;
 }
 
 type GroupKey = 'children' | 'elderly' | 'respiratory';
 
-export const VulnerableGroupCard: React.FC<VulnerableGroupCardProps> = ({ aqi }) => {
+export const VulnerableGroupCard: React.FC<VulnerableGroupCardProps> = ({ airQuality }) => {
   const [selectedGroup, setSelectedGroup] = useState<GroupKey>('children');
+  const { aqiBand, observationType, aqiScaleLabel } = airQuality;
 
-  const isCritical = aqi > 250;
-  const isElevated = aqi > 150;
+  const isUnavailable = observationType === 'unavailable' || aqiBand === 'unavailable';
+  const isCritical = aqiBand === 'very_unhealthy' || aqiBand === 'hazardous';
+  const isElevated = aqiBand === 'unhealthy' || aqiBand === 'sensitive' || isCritical;
 
   const groups = {
     children: {
       label: 'Children & Infants',
       icon: Baby,
-      vulnerability: 'Higher respiration rate per kg body weight; airway branching is still developing.',
-      riskStatus: isCritical ? 'Critical Hazard' : isElevated ? 'Moderate Risk' : 'Low Exposure Risk',
+      vulnerability:
+        'Children breathe more air per kilogram of body weight and have developing respiratory systems.',
+      riskStatus: isUnavailable
+        ? 'Live Index Unavailable'
+        : isCritical
+        ? 'High Precaution'
+        : isElevated
+        ? 'Sensitive Precaution'
+        : 'Standard Watch',
       guidance: [
-        'Move school recess & sports activities strictly indoors or after 1:00 PM.',
-        'Stroller rides should be equipped with an electrostatic shield to avoid tailpipe-level plumes.',
-        'Ensure school transit bus windows remain sealed during arterial road transit.',
+        'Shorten or shift vigorous outdoor play indoors when local pollution is elevated or haze is visible.',
+        'Avoid waiting directly alongside idling school-bus or roadside exhaust queues.',
+        'Use indoor clean-air spaces with closed windows when smoky outdoor conditions persist.',
       ],
     },
     elderly: {
       label: 'Elderly Citizens',
       icon: HeartPulse,
-      vulnerability: 'Decreased cardiopulmonary reserve; cold-induced vasoconstriction multiplies cardiac stress.',
-      riskStatus: isCritical ? 'High Cardiac Strain' : isElevated ? 'Moderate Precaution' : 'Safe for Walking',
+      vulnerability:
+        'Older adults face higher cardiopulmonary vulnerability during high fine-particulate and combustion episodes.',
+      riskStatus: isUnavailable
+        ? 'Live Index Unavailable'
+        : isCritical
+        ? 'High Precaution'
+        : isElevated
+        ? 'Moderate Precaution'
+        : 'Routine Watch',
       guidance: [
-        'Cancel pre-dawn and early morning (05:30 – 08:00 AM) park walks completely.',
-        'Carry out light stretching or seated yoga indoors until midday ambient temperatures climb.',
-        'Keep emergency pulmonary inhalers and blood pressure medications readily accessible.',
+        'Choose lower-exertion indoor mobility over vigorous outdoor walks during poor or uncertain air quality.',
+        'Monitor for unusual shortness of breath, fatigue, or chest discomfort after outdoor exposure.',
+        'Keep physician-prescribed respiratory or cardiac medications accessible per your care plan.',
       ],
     },
     respiratory: {
-      label: 'Asthma / Bronchitis',
+      label: 'Asthma / Respiratory',
       icon: Activity,
-      vulnerability: 'Hyper-reactive bronchial epithelium triggered directly by PM2.5 and nitrogen dioxide.',
-      riskStatus: aqi > 200 ? 'Severe Bronchospasm Alert' : isElevated ? 'Elevated Trigger Risk' : 'Advisory Mode',
+      vulnerability:
+        'Elevated particulates and traffic gases can trigger airway irritation and bronchospasm in sensitive individuals.',
+      riskStatus: isUnavailable
+        ? 'Live Index Unavailable'
+        : isCritical
+        ? 'Elevated Trigger Alert'
+        : isElevated
+        ? 'Moderate Trigger Risk'
+        : 'Routine Watch',
       guidance: [
-        'Pre-treat with prescribed prophylactic inhalers prior to mandatory outdoor commutes.',
-        'Wear a certified, headstrap-fitted N95 respirator whenever outside.',
-        'Position bedroom HEPA air purifiers at least 1m away from walls in continuous night mode.',
+        'Follow your clinician-prescribed asthma action plan; consult your doctor before changing medication.',
+        'Consider wearing a well-fitting N95/FFP2 respirator during unavoidable travel through polluted air.',
+        'Run an unobstructed HEPA air purifier indoors with windows kept shut during smoky periods.',
       ],
     },
   };
 
   const active = groups[selectedGroup];
   const Icon = active.icon;
-  const riskBadgeClass =
-    aqi > 200
-      ? 'text-rose-800 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800'
-      : isElevated
-      ? 'text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800'
-      : 'text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800';
+  const riskBadgeClass = isUnavailable
+    ? 'text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700'
+    : isCritical
+    ? 'text-rose-800 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800'
+    : isElevated
+    ? 'text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800'
+    : 'text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800';
 
   return (
     <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm flex flex-col justify-between w-full transition-colors">
@@ -64,11 +89,10 @@ export const VulnerableGroupCard: React.FC<VulnerableGroupCardProps> = ({ aqi })
         <div className="flex items-center space-x-2 mb-3">
           <ShieldAlert className="w-4 h-4 text-slate-700 dark:text-teal-400" aria-hidden="true" />
           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 tracking-tight">
-            Vulnerable Population Atmospheric Advisory
+            Sensitive Group Exposure Precautions
           </h3>
         </div>
 
-        {/* Group Selector Pills */}
         <div
           className="flex space-x-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl mb-4 border border-slate-200/80 dark:border-slate-700"
           role="tablist"
@@ -95,7 +119,6 @@ export const VulnerableGroupCard: React.FC<VulnerableGroupCardProps> = ({ aqi })
           })}
         </div>
 
-        {/* Selected Group Header */}
         <div className="flex items-start justify-between gap-3 mb-3">
           <div className="flex items-center space-x-2.5">
             <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 flex items-center justify-center flex-shrink-0">
@@ -116,7 +139,6 @@ export const VulnerableGroupCard: React.FC<VulnerableGroupCardProps> = ({ aqi })
           </span>
         </div>
 
-        {/* Clinical Guidance Checklist */}
         <div className="space-y-2 mt-4">
           {active.guidance.map((item, idx) => (
             <div
@@ -133,7 +155,7 @@ export const VulnerableGroupCard: React.FC<VulnerableGroupCardProps> = ({ aqi })
       </div>
 
       <div className="pt-4 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 mt-4">
-        Clinical protocol based on Indian Chest Society &amp; WHO atmospheric exposure standards.
+        Informational guidance adapted from WHO 2021 AQG &amp; {aqiScaleLabel} advisories — not individualized medical advice.
       </div>
     </div>
   );

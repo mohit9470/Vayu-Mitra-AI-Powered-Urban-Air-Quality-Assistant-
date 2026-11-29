@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getAirQuality } from '@/lib/aqi-service';
 import { generateActionPlan } from '@/lib/gemini-service';
 import { sanitizeText } from '@/lib/constants';
+import { createRequestId, logUpstreamEvent } from '@/lib/logger';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 import { UserContext } from '@/types/aqi';
 
@@ -43,6 +44,7 @@ const recommendBodySchema = z
         hasAirPurifier: z.boolean().default(false),
         indoorPlants: z.boolean().default(true),
       })
+      .strict()
       .optional(),
     notes: z
       .string()
@@ -52,42 +54,106 @@ const recommendBodySchema = z
   })
   .strict();
 
+type BodyReadResult =
+  | { ok: true; data: unknown }
+  | { ok: false; status: 400 | 413; error: string };
+
+async function readJsonWithinLimit(
+  request: NextRequest,
+  maxBytes: number
+): Promise<BodyReadResult> {
+  const declaredLength = Number(request.headers.get('content-length'));
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    return { ok: false, status: 413, error: 'Request payload too large' };
+  }
+
+  let rawText: string;
+  if (request.body) {
+    const reader = request.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          totalBytes += value.byteLength;
+          if (totalBytes > maxBytes) {
+            await reader.cancel().catch(() => undefined);
+            return { ok: false, status: 413, error: 'Request payload too large' };
+          }
+          chunks.push(value);
+        }
+      }
+    } catch {
+      await reader.cancel().catch(() => undefined);
+      return { ok: false, status: 400, error: 'Unable to read request body' };
+    }
+
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+
+    try {
+      rawText = new TextDecoder('utf-8', { fatal: true }).decode(merged);
+    } catch {
+      return { ok: false, status: 400, error: 'Invalid UTF-8 request body' };
+    }
+  } else {
+    try {
+      rawText = await request.text();
+    } catch {
+      return { ok: false, status: 400, error: 'Unable to read request body' };
+    }
+    if (Buffer.byteLength(rawText, 'utf8') > maxBytes) {
+      return { ok: false, status: 413, error: 'Request payload too large' };
+    }
+  }
+
+  try {
+    return { ok: true, data: JSON.parse(rawText) };
+  } catch {
+    return { ok: false, status: 400, error: 'Malformed JSON payload' };
+  }
+}
+
 export async function POST(request: NextRequest) {
+  const requestId = createRequestId();
+  const started = Date.now();
   const ip = getClientIp(request);
-  const limit = checkRateLimit(`recommend:${ip}`, RECOMMEND_RATE_LIMIT, RATE_WINDOW_MS);
+  const limit = await checkRateLimit(`recommend:${ip}`, RECOMMEND_RATE_LIMIT, RATE_WINDOW_MS, requestId);
+
   if (!limit.allowed) {
     return NextResponse.json(
       { error: 'Too many requests. Please try again shortly.' },
-      { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } }
+      {
+        status: 429,
+        headers: {
+          'Retry-After': String(limit.retryAfterSeconds),
+          'Cache-Control': 'no-store',
+        },
+      }
     );
   }
 
-  const contentLength = Number(request.headers.get('content-length'));
-  if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
-    return NextResponse.json({ error: 'Request payload too large' }, { status: 413 });
+  const bodyResult = await readJsonWithinLimit(request, MAX_BODY_BYTES);
+  if (!bodyResult.ok) {
+    return NextResponse.json(
+      { error: bodyResult.error },
+      { status: bodyResult.status, headers: { 'Cache-Control': 'no-store' } }
+    );
   }
 
-  let rawBody: string;
-  try {
-    rawBody = await request.text();
-  } catch {
-    return NextResponse.json({ error: 'Unable to read request body' }, { status: 400 });
-  }
-
-  if (Buffer.byteLength(rawBody, 'utf8') > MAX_BODY_BYTES) {
-    return NextResponse.json({ error: 'Request payload too large' }, { status: 413 });
-  }
-
-  let jsonInput: unknown;
-  try {
-    jsonInput = JSON.parse(rawBody);
-  } catch {
-    return NextResponse.json({ error: 'Malformed JSON payload' }, { status: 400 });
-  }
-
-  const parsed = recommendBodySchema.safeParse(jsonInput);
+  const parsed = recommendBodySchema.safeParse(bodyResult.data);
   if (!parsed.success) {
-    return NextResponse.json({ error: 'Invalid request payload' }, { status: 400 });
+    return NextResponse.json(
+      { error: 'Invalid request payload' },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } }
+    );
   }
 
   const { city, coordinates, persona, routine, notes, forceRefresh } = parsed.data;
@@ -95,8 +161,8 @@ export async function POST(request: NextRequest) {
   try {
     const airQuality = await getAirQuality(
       coordinates
-        ? { lat: coordinates.latitude, lon: coordinates.longitude, forceRefresh }
-        : { city: city ?? 'Delhi', forceRefresh }
+        ? { lat: coordinates.latitude, lon: coordinates.longitude, forceRefresh, requestId }
+        : { city: city ?? 'Delhi', forceRefresh, requestId }
     );
 
     const userContext: UserContext = {
@@ -113,18 +179,45 @@ export async function POST(request: NextRequest) {
       notes,
     };
 
-    const plan = await generateActionPlan(airQuality, userContext);
+    if (!limit.sharedQuotaEnforced) {
+      logUpstreamEvent('warn', 'gemini_quota_fallback', {
+        requestId,
+        provider: 'gemini',
+        latencyMs: Date.now() - started,
+        status: 'fallback',
+        fallbackReason: 'shared_rate_limiter_unavailable',
+      });
+    }
 
-    return NextResponse.json({
-      success: true,
-      airQuality,
-      plan,
+    const plan = await generateActionPlan(airQuality, userContext, {
+      allowGemini: limit.sharedQuotaEnforced,
+      requestId,
     });
-  } catch (error) {
-    console.error('[API /recommend] Error:', error instanceof Error ? error.message : 'Unknown error');
+
+    return NextResponse.json(
+      {
+        success: true,
+        airQuality,
+        plan,
+      },
+      {
+        headers: {
+          'Cache-Control': 'no-store',
+          'X-RateLimit-Backend': limit.backend,
+        },
+      }
+    );
+  } catch {
+    logUpstreamEvent('error', 'api_recommend_unhandled', {
+      requestId,
+      provider: 'internal',
+      latencyMs: Date.now() - started,
+      status: 'error',
+      fallbackReason: 'unexpected_route_error',
+    });
     return NextResponse.json(
       { error: 'Unable to process recommendation request' },
-      { status: 500 }
+      { status: 500, headers: { 'Cache-Control': 'no-store' } }
     );
   }
 }

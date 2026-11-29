@@ -52,7 +52,7 @@ export const Header: React.FC = () => {
         <div className="flex items-center space-x-2.5">
           <div className="hidden md:flex items-center space-x-1.5 text-xs text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
             <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-            <span>Zero-Hallucination Telemetry</span>
+            <span>Source-Attributed Telemetry</span>
           </div>
 
           <button

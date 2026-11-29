@@ -42,10 +42,15 @@ export const LocationQuickBar: React.FC<LocationQuickBarProps> = ({
                 'Requesting browser location permission to fetch your local AQI...'
               ) : isLiveLocationActive && coordinates ? (
                 <span>
-                  Live GPS locked on <strong className="text-slate-800 dark:text-slate-200">{activeCity}</strong>{' '}
-                  <span className="font-mono text-[11px]">
-                    ({coordinates.latitude.toFixed(3)}°, {coordinates.longitude.toFixed(3)}°)
-                  </span>
+                  Live GPS active near <strong className="text-slate-800 dark:text-slate-200">{activeCity}</strong>
+                  {!/^GPS\s*\(/i.test(activeCity) && (
+                    <>
+                      {' '}
+                      <span className="font-mono text-[11px]">
+                        ({coordinates.latitude.toFixed(2)}°, {coordinates.longitude.toFixed(2)}°)
+                      </span>
+                    </>
+                  )}
                 </span>
               ) : (
                 <span>
