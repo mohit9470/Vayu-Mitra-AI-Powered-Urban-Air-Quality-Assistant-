@@ -6,15 +6,35 @@ interface ActionCardsProps {
   plan: RecommendationResponse;
 }
 
+const categories = [
+  {
+    id: 'outdoor', items: 'outdoorSchedulePlan', label: 'Outdoor Timing', icon: Calendar,
+    active: 'bg-teal-700', badge: 'Activity Schedule',
+    badgeColor: 'bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300 border-teal-200 dark:border-teal-800',
+  },
+  {
+    id: 'indoor', items: 'indoorAirHacks', label: 'Indoor Hacks', icon: Home,
+    active: 'bg-emerald-700', badge: 'Indoor IAQ Hack',
+    badgeColor: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
+  },
+  {
+    id: 'commute', items: 'commuteAlternatives', label: 'Commute Shifts', icon: Bike,
+    active: 'bg-sky-700', badge: 'Commute Alternative',
+    badgeColor: 'bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 border-sky-200 dark:border-sky-800',
+  },
+] as const;
+const filters = [{ id: 'all', label: 'All Actions', icon: null, active: 'bg-slate-900 dark:bg-teal-700' }, ...categories] as const;
+type Category = (typeof categories)[number];
+type Filter = (typeof filters)[number]['id'];
+
 export const ActionCards: React.FC<ActionCardsProps> = ({ plan }) => {
-  const [activeTab, setActiveTab] = useState<'all' | 'outdoor' | 'indoor' | 'commute'>('all');
+  const [activeFilter, setActiveFilter] = useState<Filter>('all');
+  const totalCount = categories.reduce((total, category) => total + (plan[category.items]?.length ?? 0), 0);
+  const visibleCategories = activeFilter === 'all'
+    ? categories
+    : categories.filter(({ id }) => id === activeFilter);
 
-  const outdoorItems = plan.outdoorSchedulePlan ?? [];
-  const indoorItems = plan.indoorAirHacks ?? [];
-  const commuteItems = plan.commuteAlternatives ?? [];
-  const totalCount = outdoorItems.length + indoorItems.length + commuteItems.length;
-
-  const renderCard = (item: RecommendationItem, badgeColor: string) => (
+  const renderCard = (item: RecommendationItem, { badge, badgeColor }: Category) => (
     <div
       key={item.id}
       className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm hover:shadow-md hover:border-slate-300 dark:hover:border-slate-700 transition-all flex flex-col justify-between"
@@ -22,11 +42,7 @@ export const ActionCards: React.FC<ActionCardsProps> = ({ plan }) => {
       <div>
         <div className="flex items-start justify-between gap-2 mb-2.5">
           <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${badgeColor}`}>
-            {item.category === 'outdoor_schedule'
-              ? 'Activity Schedule'
-              : item.category === 'indoor_hacks'
-              ? 'Indoor IAQ Hack'
-              : 'Commute Alternative'}
+            {badge}
           </span>
           {item.timeframe && (
             <span className="text-[11px] font-mono text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded">
@@ -72,62 +88,23 @@ export const ActionCards: React.FC<ActionCardsProps> = ({ plan }) => {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-        <div role="tablist" aria-label="Filter action recommendations by category" className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'all'}
-            onClick={() => setActiveTab('all')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
-              activeTab === 'all'
-                ? 'bg-slate-900 dark:bg-teal-600 text-white shadow-sm'
-                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800'
-            }`}
-          >
-            All Actions ({totalCount})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'outdoor'}
-            onClick={() => setActiveTab('outdoor')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center space-x-1.5 ${
-              activeTab === 'outdoor'
-                ? 'bg-teal-700 text-white shadow-sm'
-                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800'
-            }`}
-          >
-            <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Outdoor Timing</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'indoor'}
-            onClick={() => setActiveTab('indoor')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center space-x-1.5 ${
-              activeTab === 'indoor'
-                ? 'bg-emerald-700 text-white shadow-sm'
-                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800'
-            }`}
-          >
-            <Home className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Indoor Hacks</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'commute'}
-            onClick={() => setActiveTab('commute')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center space-x-1.5 ${
-              activeTab === 'commute'
-                ? 'bg-sky-700 text-white shadow-sm'
-                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800'
-            }`}
-          >
-            <Bike className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Commute Shifts</span>
-          </button>
+        <div role="group" aria-label="Filter action recommendations by category" className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          {filters.map(({ id, label, icon: Icon, active }) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={id === activeFilter}
+              onClick={() => setActiveFilter(id)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 focus-visible:ring-2 focus-visible:ring-teal-600 ${
+                id === activeFilter
+                  ? `${active} text-white shadow-sm`
+                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800'
+              }`}
+            >
+              {Icon && <Icon className="w-3.5 h-3.5" aria-hidden="true" />}
+              {label}{id === 'all' && <span>({totalCount})</span>}
+            </button>
+          ))}
         </div>
 
         <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">
@@ -135,21 +112,10 @@ export const ActionCards: React.FC<ActionCardsProps> = ({ plan }) => {
         </span>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" aria-label="Actionable intervention cards">
-        {(activeTab === 'all' || activeTab === 'outdoor') &&
-          outdoorItems.map((item) =>
-            renderCard(item, 'bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300 border-teal-200 dark:border-teal-800')
-          )}
-
-        {(activeTab === 'all' || activeTab === 'indoor') &&
-          indoorItems.map((item) =>
-            renderCard(item, 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800')
-          )}
-
-        {(activeTab === 'all' || activeTab === 'commute') &&
-          commuteItems.map((item) =>
-            renderCard(item, 'bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 border-sky-200 dark:border-sky-800')
-          )}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {visibleCategories.map((category) =>
+          plan[category.items]?.map((item) => renderCard(item, category))
+        )}
       </div>
     </div>
   );

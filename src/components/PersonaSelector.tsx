@@ -127,7 +127,7 @@ export const PersonaSelector: React.FC<PersonaSelectorProps> = ({
                 : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
             }`}
           >
-            <LocateFixed className={`w-4 h-4 ${isLocating ? 'animate-spin text-teal-600 dark:text-teal-400' : 'text-teal-600 dark:text-teal-400'}`} aria-hidden="true" />
+            <LocateFixed className={`w-4 h-4 ${isLocating ? 'motion-safe:animate-spin text-teal-600 dark:text-teal-400' : 'text-teal-600 dark:text-teal-400'}`} aria-hidden="true" />
             <span>{isLocating ? 'Locating...' : isLiveLocationActive ? 'Refresh Live GPS' : 'Detect Live GPS'}</span>
           </button>
         </div>
@@ -285,7 +285,7 @@ export const PersonaSelector: React.FC<PersonaSelectorProps> = ({
         glowColor="#10B981"
         className="w-full py-3.5 px-4 text-sm font-bold"
       >
-        <Sparkles className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+        <Sparkles className={`w-4 h-4 ${isLoading ? 'motion-safe:animate-spin' : ''}`} aria-hidden="true" />
         <span>{isLoading ? 'Synthesizing Grounded Plan...' : 'Update Personalized Daily Plan'}</span>
       </TactileButton>
     </div>

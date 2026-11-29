@@ -98,6 +98,15 @@ describe('API Route Handlers Validation, Streaming Caps & Rate Limiting', () => 
     expect(cancelSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('POST /api/recommend preserves strict UTF-8 validation and no-store on errors', async () => {
+    const body = new Uint8Array([0xff]);
+    const request = new NextRequest('http://localhost:3000/api/recommend', { method: 'POST', body });
+    const result = await postRecommend(request);
+    expect(result.status).toBe(400);
+    expect(result.headers.get('cache-control')).toBe('no-store');
+    expect(await result.json()).toEqual({ error: 'Invalid UTF-8 request body' });
+  });
+
   it('POST /api/recommend enforces per-IP rate limiting with 429 and Retry-After', async () => {
     for (let i = 0; i < 20; i++) {
       const okReq = new NextRequest('http://localhost:3000/api/recommend', {

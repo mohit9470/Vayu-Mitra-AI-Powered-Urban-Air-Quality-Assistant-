@@ -6,9 +6,12 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
@@ -34,3 +37,6 @@ jobs:
 
       - name: Build production bundle
         run: npm run build
+
+      - name: Run browser smoke tests
+        run: npm run test:browser

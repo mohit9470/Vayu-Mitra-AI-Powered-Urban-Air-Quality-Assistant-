@@ -11,6 +11,7 @@ import {
   formatISTForecastDisplay,
   getBandForReading,
   getCategoryForScale,
+  minimizeCoordinate,
   sanitizeText,
 } from './constants';
 import { getPrimaryHealthAction } from './advisory-engine';
@@ -112,11 +113,6 @@ const UNKNOWN_AVERAGING_PERIODS: Record<PollutantKey, AveragingPeriod> = {
   o3: 'unknown',
 };
 
-/** Round GPS coordinates to 2 decimals (~1.1 km) before storage or outbound provider calls. */
-export function minimizeCoordinate(coord: number): number {
-  return Math.round(coord * 100) / 100;
-}
-
 function setCacheEntry(key: string, data: AirQualityData, ttlMs: number): void {
   if (!modeledAndFailureCache.has(key) && modeledAndFailureCache.size >= MAX_CACHE_ENTRIES) {
     const oldestKey = modeledAndFailureCache.keys().next().value;
@@ -126,7 +122,7 @@ function setCacheEntry(key: string, data: AirQualityData, ttlMs: number): void {
 }
 
 function readNum(v: unknown): number | null {
-  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
 }
 
 function sanitizeHttpUrl(raw: unknown): string | undefined {
@@ -324,8 +320,8 @@ const CITY_ALIASES: Record<string, string> = {
 
 function findCityBaseline(cityName: string): BaselineStation | undefined {
   const normalized = cityName.trim().toLowerCase().replace(/\s+/g, ' ');
-  const canonical = CITY_ALIASES[normalized] ?? normalized;
-  return VERIFIED_STATION_BASELINES[canonical];
+  const canonical = Object.hasOwn(CITY_ALIASES, normalized) ? CITY_ALIASES[normalized] : normalized;
+  return Object.hasOwn(VERIFIED_STATION_BASELINES, canonical) ? VERIFIED_STATION_BASELINES[canonical] : undefined;
 }
 
 function extractWAQIAttributions(raw: unknown): AttributionSource[] {
@@ -722,134 +718,44 @@ export function parseOpenMeteoPayload(
   return result;
 }
 
-async function fetchWAQILive(
-  feedPath: string,
-  token: string,
-  context: {
-    requestedLabel: string;
-    isLiveLocation: boolean;
-    requestedCoords?: { latitude: number; longitude: number };
-    requestId: string;
-  }
+async function fetchProviderReading(
+  provider: 'waqi' | 'open-meteo',
+  url: string,
+  requestId: string,
+  parse: (payload: unknown, fetchedAt: string) => AirQualityData | null
 ): Promise<AirQualityData | null> {
-  const start = Date.now();
-  const url = `https://api.waqi.info/feed/${feedPath}/?token=${encodeURIComponent(token)}`;
+  const started = Date.now();
+  const log = (
+    level: 'info' | 'warn',
+    event: string,
+    status: number | 'fallback' | 'timeout' | 'error',
+    fallbackReason?: string,
+  ) => logUpstreamEvent(level, event, {
+    requestId, provider, latencyMs: Date.now() - started, status, fallbackReason,
+  });
+
   try {
     const response = await fetch(url, {
       cache: 'no-store',
+      redirect: 'error',
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
-    const latencyMs = Date.now() - start;
     if (!response.ok) {
-      logUpstreamEvent('warn', 'upstream_fetch_failed', {
-        requestId: context.requestId,
-        provider: 'waqi',
-        latencyMs,
-        status: response.status,
-        fallbackReason: 'http_error',
-      });
+      log('warn', 'upstream_fetch_failed', response.status, 'http_error');
       return null;
     }
 
-    const json: unknown = await response.json();
-    const parsed = parseWAQIPayload(json, {
-      requestedLabel: context.requestedLabel,
-      isLiveLocation: context.isLiveLocation,
-      requestedCoords: context.requestedCoords,
-      fetchedAt: new Date().toISOString(),
-    });
-    if (!parsed) {
-      logUpstreamEvent('warn', 'upstream_payload_rejected', {
-        requestId: context.requestId,
-        provider: 'waqi',
-        latencyMs,
-        status: 'fallback',
-        fallbackReason: 'invalid_or_unavailable_payload',
-      });
-      return null;
-    }
-    logUpstreamEvent('info', 'upstream_fetch_ok', {
-      requestId: context.requestId,
-      provider: 'waqi',
-      latencyMs,
-      status: response.status,
-    });
-    return parsed;
-  } catch (err) {
-    logUpstreamEvent('warn', 'upstream_fetch_error', {
-      requestId: context.requestId,
-      provider: 'waqi',
-      latencyMs: Date.now() - start,
-      status: err instanceof Error && err.name === 'TimeoutError' ? 'timeout' : 'error',
-      fallbackReason: 'network_or_timeout',
-    });
-    return null;
-  }
-}
-
-async function fetchOpenMeteoLive(
-  lat: number,
-  lon: number,
-  context: {
-    cityLabel: string;
-    isLiveLocation: boolean;
-    requestedLabel: string;
-    requestId: string;
-  }
-): Promise<AirQualityData | null> {
-  const start = Date.now();
-  const url = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=pm2_5,pm10,carbon_monoxide,nitrogen_dioxide,sulphur_dioxide,ozone&hourly=pm2_5,pm10&forecast_hours=24&timezone=UTC`;
-  try {
-    const response = await fetch(url, {
-      cache: 'no-store',
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-    const latencyMs = Date.now() - start;
-    if (!response.ok) {
-      logUpstreamEvent('warn', 'upstream_fetch_failed', {
-        requestId: context.requestId,
-        provider: 'open-meteo',
-        latencyMs,
-        status: response.status,
-        fallbackReason: 'http_error',
-      });
+    const data = parse(await response.json(), new Date().toISOString());
+    if (!data) {
+      log('warn', 'upstream_payload_rejected', 'fallback', 'invalid_payload');
       return null;
     }
 
-    const json: unknown = await response.json();
-    const parsed = parseOpenMeteoPayload(json, {
-      lat,
-      lon,
-      cityLabel: context.cityLabel,
-      isLiveLocation: context.isLiveLocation,
-      requestedLabel: context.requestedLabel,
-      fetchedAt: new Date().toISOString(),
-    });
-    if (!parsed) {
-      logUpstreamEvent('warn', 'upstream_payload_rejected', {
-        requestId: context.requestId,
-        provider: 'open-meteo',
-        latencyMs,
-        status: 'fallback',
-        fallbackReason: 'invalid_payload',
-      });
-      return null;
-    }
-    logUpstreamEvent('info', 'upstream_fetch_ok', {
-      requestId: context.requestId,
-      provider: 'open-meteo',
-      latencyMs,
-      status: response.status,
-    });
-    return parsed;
-  } catch (err) {
-    logUpstreamEvent('warn', 'upstream_fetch_error', {
-      requestId: context.requestId,
-      provider: 'open-meteo',
-      latencyMs: Date.now() - start,
-      status: err instanceof Error && err.name === 'TimeoutError' ? 'timeout' : 'error',
-      fallbackReason: 'network_or_timeout',
-    });
+    log('info', 'upstream_fetch_ok', response.status);
+    return data;
+  } catch (error) {
+    const status = error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'error';
+    log('warn', 'upstream_fetch_error', status, 'network_or_timeout');
     return null;
   }
 }
@@ -989,151 +895,90 @@ function buildUnavailableResponse(context: {
   return result;
 }
 
-async function resolveAirQuality(query: AirQualityQuery): Promise<AirQualityData> {
-  const requestId = query.requestId ?? createRequestId();
-  const hasCoords =
-    typeof query.lat === 'number' &&
-    typeof query.lon === 'number' &&
-    Number.isFinite(query.lat) &&
-    Number.isFinite(query.lon);
-
-  const safeLat = hasCoords ? minimizeCoordinate(query.lat!) : undefined;
-  const safeLon = hasCoords ? minimizeCoordinate(query.lon!) : undefined;
-  const cleanCity = sanitizeText(query.city, 60) || 'Delhi';
-  const requestedLabel = hasCoords
-    ? `GPS (${safeLat!.toFixed(2)}°, ${safeLon!.toFixed(2)}°)`
-    : cleanCity;
-  const requestedCoords =
-    safeLat !== undefined && safeLon !== undefined
-      ? { latitude: safeLat, longitude: safeLon }
-      : undefined;
-
-  const cacheKey = hasCoords
-    ? `geo:${safeLat!.toFixed(2)},${safeLon!.toFixed(2)}`
-    : `city:${cleanCity.toLowerCase()}`;
-
-  if (!query.forceRefresh) {
-    const cached = modeledAndFailureCache.get(cacheKey);
-    const nowMs = Date.now();
-    if (cached && nowMs - cached.cachedAt < cached.ttlMs) {
-      return reconcileCachedAirQuality(cached.data, nowMs);
-    }
-  }
-
-  const token = process.env.WAQI_API_TOKEN;
-  const hasLiveToken = Boolean(token && token !== 'your_waqi_token_here');
-  const cityBaseline = hasCoords ? undefined : findCityBaseline(cleanCity);
-
-  // 1. Primary live station observation: WAQI (respects cache terms — never stored in shared archive cache)
-  if (hasLiveToken && token) {
-    const feedPath = hasCoords
-      ? `geo:${safeLat};${safeLon}`
-      : encodeURIComponent(cleanCity);
-    const waqiData = await fetchWAQILive(feedPath, token, {
-      requestedLabel,
-      isLiveLocation: hasCoords,
-      requestedCoords,
-      requestId,
-    });
-    if (waqiData) {
-      return waqiData;
-    }
-  }
-
-  // 2. Modeled grid fallback: Open-Meteo (privacy-minimized coordinates, CC BY 4.0)
-  const targetCoords = hasCoords
-    ? { latitude: safeLat!, longitude: safeLon! }
-    : cityBaseline?.coordinates
-    ? {
-        latitude: minimizeCoordinate(cityBaseline.coordinates.latitude),
-        longitude: minimizeCoordinate(cityBaseline.coordinates.longitude),
-      }
+function normalizeLocation({ city, lat, lon }: AirQualityQuery) {
+  const coordinates = typeof lat === 'number' && Number.isFinite(lat) &&
+    typeof lon === 'number' && Number.isFinite(lon)
+    ? { latitude: minimizeCoordinate(lat), longitude: minimizeCoordinate(lon) }
     : undefined;
+  const cityLabel = sanitizeText(city, 60) || 'Delhi';
+  const key = coordinates
+    ? `geo:${coordinates.latitude.toFixed(2)},${coordinates.longitude.toFixed(2)}`
+    : `city:${cityLabel.toLowerCase()}`;
+  return { cityLabel, coordinates, key };
+}
 
-  if (targetCoords) {
-    const nearestForGps = hasCoords
-      ? findNearestBaseline(targetCoords.latitude, targetCoords.longitude)
-      : undefined;
-    const gridCityLabel = hasCoords
-      ? nearestForGps && nearestForGps.distanceKm <= KNOWN_STATION_PROXIMITY_KM
-        ? `Near ${nearestForGps.baseline.city}`
-        : requestedLabel
-      : cityBaseline!.city;
+async function resolveAirQuality(
+  { cityLabel, coordinates, key }: ReturnType<typeof normalizeLocation>,
+  requestId: string
+): Promise<AirQualityData> {
+  const isLiveLocation = Boolean(coordinates);
+  const requestedLabel = coordinates
+    ? `GPS (${coordinates.latitude.toFixed(2)}°, ${coordinates.longitude.toFixed(2)}°)`
+    : cityLabel;
+  const context = { requestedLabel, isLiveLocation, requestedCoords: coordinates };
+  const token = process.env.WAQI_API_TOKEN?.trim();
 
-    const liveGridData = await fetchOpenMeteoLive(targetCoords.latitude, targetCoords.longitude, {
-      cityLabel: gridCityLabel,
-      isLiveLocation: hasCoords,
-      requestedLabel,
-      requestId,
-    });
-    if (liveGridData) {
-      setCacheEntry(cacheKey, liveGridData, MODELED_CACHE_TTL_MS);
-      return liveGridData;
+  if (token && token !== 'your_waqi_token_here') {
+    const feed = coordinates
+      ? `geo:${coordinates.latitude};${coordinates.longitude}`
+      : encodeURIComponent(cityLabel);
+    const url = `https://api.waqi.info/feed/${feed}/?token=${encodeURIComponent(token)}`;
+    const station = await fetchProviderReading('waqi', url, requestId, (payload, fetchedAt) =>
+      parseWAQIPayload(payload, { ...context, fetchedAt }),
+    );
+    if (station) return station; // WAQI terms disallow redistributing cached observations.
+  }
+
+  const cityBaseline = coordinates ? undefined : findCityBaseline(cityLabel);
+  const nearest = coordinates && findNearestBaseline(coordinates.latitude, coordinates.longitude);
+  const localReference = nearest && nearest.distanceKm <= KNOWN_STATION_PROXIMITY_KM ? nearest : undefined;
+  const target = coordinates ?? cityBaseline?.coordinates;
+
+  if (target) {
+    const lat = minimizeCoordinate(target.latitude);
+    const lon = minimizeCoordinate(target.longitude);
+    const gridCity = cityBaseline?.city ?? (localReference ? `Near ${localReference.baseline.city}` : requestedLabel);
+    const url = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=pm2_5,pm10,carbon_monoxide,nitrogen_dioxide,sulphur_dioxide,ozone&hourly=pm2_5,pm10&forecast_hours=24&timezone=UTC`;
+    const grid = await fetchProviderReading('open-meteo', url, requestId, (payload, fetchedAt) =>
+      parseOpenMeteoPayload(payload, { ...context, lat, lon, cityLabel: gridCity, fetchedAt }),
+    );
+    if (grid) {
+      setCacheEntry(key, grid, MODELED_CACHE_TTL_MS);
+      return grid;
     }
   }
 
-  // 3. Offline behavior: known monitored station reference vs honest unavailable location state
-  if (hasCoords) {
-    const nearest = findNearestBaseline(safeLat!, safeLon!);
-    if (nearest.distanceKm <= KNOWN_STATION_PROXIMITY_KM) {
-      const refData = buildBaselineResponse(nearest.baseline, {
-        requestedLabel,
-        isLiveLocation: true,
-        requestedCoords,
-        distanceKm: nearest.distanceKm,
-      });
-      setCacheEntry(cacheKey, refData, FAILURE_COOLDOWN_TTL_MS);
-      return refData;
-    }
-    const unavailableGps = buildUnavailableResponse({
-      requestedLabel,
-      isLiveLocation: true,
-      requestedCoords,
-      nearestBaseline: nearest,
-    });
-    setCacheEntry(cacheKey, unavailableGps, FAILURE_COOLDOWN_TTL_MS);
-    return unavailableGps;
-  }
-
-  if (cityBaseline) {
-    const refData = buildBaselineResponse(cityBaseline, {
-      requestedLabel: cityBaseline.city,
-      isLiveLocation: false,
-    });
-    setCacheEntry(cacheKey, refData, FAILURE_COOLDOWN_TTL_MS);
-    return refData;
-  }
-
-  const unavailableCity = buildUnavailableResponse({
-    requestedLabel: cleanCity,
-    isLiveLocation: false,
-  });
-  setCacheEntry(cacheKey, unavailableCity, FAILURE_COOLDOWN_TTL_MS);
-  return unavailableCity;
+  const baseline = cityBaseline ?? localReference?.baseline;
+  const fallback = baseline
+    ? buildBaselineResponse(baseline, {
+        ...context,
+        requestedLabel: cityBaseline?.city ?? requestedLabel,
+        distanceKm: localReference?.distanceKm,
+      })
+    : buildUnavailableResponse({ ...context, nearestBaseline: nearest });
+  setCacheEntry(key, fallback, FAILURE_COOLDOWN_TTL_MS);
+  return fallback;
 }
 
 export async function getAirQuality(input: string | AirQualityQuery): Promise<AirQualityData> {
-  const query: AirQualityQuery = typeof input === 'string' ? { city: input } : input;
-  const hasCoords =
-    typeof query.lat === 'number' &&
-    typeof query.lon === 'number' &&
-    Number.isFinite(query.lat) &&
-    Number.isFinite(query.lon);
+  const query = typeof input === 'string' ? { city: input } : input;
+  const location = normalizeLocation(query);
+  const { key } = location;
 
-  const normalizedKey = hasCoords
-    ? `geo:${minimizeCoordinate(query.lat!).toFixed(2)},${minimizeCoordinate(query.lon!).toFixed(2)}`
-    : `city:${(sanitizeText(query.city, 60) || 'Delhi').toLowerCase()}`;
-  const inFlightKey = `${normalizedKey}:${query.forceRefresh ? 'fresh' : 'cached'}`;
-
-  const existingPromise = inFlightLookups.get(inFlightKey);
-  if (existingPromise) {
-    return existingPromise;
+  if (!query.forceRefresh) {
+    const cached = modeledAndFailureCache.get(key);
+    const now = Date.now();
+    if (cached && now - cached.cachedAt < cached.ttlMs) {
+      return reconcileCachedAirQuality(cached.data, now);
+    }
   }
 
-  const pending = resolveAirQuality(query).finally(() => {
-    inFlightLookups.delete(inFlightKey);
-  });
-  inFlightLookups.set(inFlightKey, pending);
+  const existing = inFlightLookups.get(key);
+  if (existing) return existing;
+
+  const pending = resolveAirQuality(location, query.requestId ?? createRequestId())
+    .finally(() => inFlightLookups.delete(key));
+  inFlightLookups.set(key, pending);
   return pending;
 }
 
