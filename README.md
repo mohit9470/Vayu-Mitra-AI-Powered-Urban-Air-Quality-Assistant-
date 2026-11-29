@@ -1,89 +1,62 @@
-# VayuMitra — AI-Powered Urban Air Quality Assistant
+# VayuMitra — Urban Air Quality & Daily Exposure Assistant
 
-> A 100% web-based application helping families and urban communities navigate air pollution through live atmospheric telemetry, personalized daily routines, indoor air quality actions, and zero-hallucination Generative AI guidance.
+A Next.js App Router web application providing source-attributed air quality telemetry, provider forecasts, and conservative daily mitigation guidance using browser geolocation or city selection.
 
-[![Next.js 14](https://img.shields.io/badge/Next.js-14.2-black?style=for-the-badge&logo=next.js)](https://nextjs.org/)
+[![Next.js 16](https://img.shields.io/badge/Next.js-16.4-black?style=for-the-badge&logo=next.js)](https://nextjs.org/)
+[![Node.js 24 LTS](https://img.shields.io/badge/Node.js-24%20LTS-339933?style=for-the-badge&logo=node.js)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.6-blue?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org/)
-[![Tailwind CSS](https://img.shields.io/badge/Tailwind-3.4-38B2AC?style=for-the-badge&logo=tailwind-css)](https://tailwindcss.com/)
-[![Vitest](https://img.shields.io/badge/Vitest-Passing-green?style=for-the-badge&logo=vitest)](https://vitest.dev/)
-[![SonarQube](https://img.shields.io/badge/SonarQube-Configured-4E9BCD?style=for-the-badge&logo=sonarqube)](sonar-project.properties)
+[![Vitest](https://img.shields.io/badge/Vitest-5.1-green?style=for-the-badge&logo=vitest)](https://vitest.dev/)
+
+**Hosted Demo:** [https://vayumitra-rosy.vercel.app/](https://vayumitra-rosy.vercel.app/)
 
 ---
 
-## Key Capabilities
+## Key Capabilities & Data Provenance
 
-1. **Live GPS Location & Automatic Live Fetching**:
-   - Browser geolocation support (`Use My Live Location`) resolves user coordinates and fetches real-time air quality automatically.
-   - Selecting any city auto-fetches live telemetry and updates recommendations immediately, backed by an **Auto-Live (5-minute)** background sync toggle.
-   - Multi-tier atmospheric ingestion: **WAQI (CPCB Network)** when `WAQI_API_TOKEN` is configured, zero-key **Open-Meteo Live Atmospheric Feed** (computing official Indian CPCB AQI), and calibrated offline baselines when disconnected.
-2. **Zero-Hallucination AQI Grounding**:
-   - Strict separation between atmospheric ingestion and GenAI reasoning: missing pollutants report `N/A`, offline baselines are clearly flagged in the banner, and Gemini never invents AQI figures.
-3. **Three Core Action Pillars**:
-   - **Outdoor Timing & Low-Emission Routines**: Shifts outdoor play, exercise, and commutes away from morning thermal inversions to midday solar mixing windows.
-   - **Indoor Air Quality (IAQ) Hacks**: Micro-ventilation windows, damp microfiber mopping, air purifier placement, and MERV-13 DIY filtration.
-   - **Sustainable Alternatives & Impact Justification**: Quantified personal inhaled PM2.5 reduction estimates and CO2/NOx emission savings.
-4. **Adaptive Light & Dark Mode + Production Hardening**:
-   - Persistent theme toggle (`Light` / `Dark` mode synced with `localStorage` and OS preference with zero paint flash).
-   - Saved user context in `localStorage`, HTTP security headers in `next.config.js`, and React App Router `error.tsx` / `not-found.tsx` boundaries.
-
----
-
-## System Architecture
-
-```
-┌────────────────────────────────────────────────────────┐
-│            Frontend Client (Next.js 14 + Dark UI)      │
-│  - Persistent Live / Baseline Attribution Banner       │
-│  - Location & Live GPS Selector + Auto-Sync Toggle     │
-│  - Persona, Transit Mode & Routine Persistence         │
-│  - 3D Particle Canvas & Radial Exposure Gauge          │
-│  - 24-Hour Diurnal Curve & WHO Speciation Grid         │
-│  - 3 Pillar Action Cards & Daily Commitment Checklist  │
-└──────────────────────────┬─────────────────────────────┘
-                           │ HTTPS REST
-┌──────────────────────────▼─────────────────────────────┐
-│               API Gateway (Next.js App Router)         │
-│                                                        │
-│  ┌───────────────────────┐   ┌──────────────────────┐  │
-│  │   GET /api/aqi        │   │  POST /api/recommend │  │
-│  │  - City or lat/lon    │   │  - Input validation  │  │
-│  │  - Bounded TTL cache  │   │  - Grounded context  │  │
-│  └───────────┬───────────┘   └──────────┬───────────┘  │
-│              └─────────────┬────────────┘              │
-│                            ▼                           │
-│        ┌───────────────────────────────────────┐       │
-│        │  GenAI Reasoning Engine (Gemini API)  │       │
-│        │  - x-goog-api-key Auth + Timeout      │       │
-│        │  - Runtime JSON Schema Validation     │       │
-│        │  - Deterministic Fail-Safe Engine     │       │
-│        └───────────────────────────────────────┘       │
-└────────────────────────────────────────────────────────┘
-```
+1. **Explicit Provenance, AQI Scales & Averaging Periods**:
+   - **WAQI (`station_observation`)**: Reports the `US EPA AQI (InstantCast)` scale (`0–500`) alongside mandatory WAQI and originating EPA attributions. Individual `iaqi` numbers are separated explicitly as sub-indices rather than physical concentrations (`µg/m³`), and WAQI responses are never archived/redistributed across requests.
+   - **Open-Meteo (`modeled_estimate`)**: Zero-key modeled grid feed reporting `1-hour` physical concentrations and a **Modeled PM-Only Estimate (CPCB Breakpoints)** alongside a rolling `24-hour` (`forecast_hours=24`) hourly outlook. Not equated to WHO 24-hour mean guidelines or full 16h–24h multi-pollutant CPCB station indices.
+   - **Offline Reference / Unavailable States**: Exact/aliased monitored cities fall back to clearly flagged static **Offline Reference** snapshots (with `observedAt: null` and per-pollutant period gating so 8h CO is excluded from WHO 24h ratios); unmatched cities or distant coordinates (`>25 km` from known stations) return an honest **Unavailable** state without fabricating local proximity or severity.
+2. **Geolocation Privacy & Request Coordination**:
+   - Requests browser location on startup (`navigator.geolocation`) and falls back gracefully on denial or timeout.
+   - Resolves exact locality/city names client-side directly from the browser (`api.bigdatacloud.net/data/reverse-geocode-client` allowed via `connect-src`) using rounded coordinates rather than calling a client-only geocoder from our server, falling back safely to station or coordinate labels if offline.
+   - Sends only the active mode (`city` or `coordinates`) per API call, keeps manual city selection separate from GPS display labels, and rounds GPS coordinates to `2` decimal places (`~1.1 km`) server-side before caching or forwarding to WAQI/Open-Meteo.
+   - Cancels superseded fetches (`AbortController`) and drops late callbacks so rapid switching remains consistent; background 5-minute polling refreshes telemetry without automatically spending paid Gemini quota.
+3. **Conservative Daily Guidance & Gemini Adapter**:
+   - Deterministic rules (`src/lib/advisory-engine.ts`) derive health-sensitive actions from scale, observation confidence, freshness, and persona without fabricated reduction percentages, emissions claims, or medication directives.
+   - **Gemini Integration**: Optional Gemini reasoning (`gemini-3.8-flash` default via `x-goog-api-key` header) is constrained by `responseJsonSchema` to prioritizing/selecting server-approved baseline IDs (requiring `finishReason === 'STOP'`), with all user-visible text, numbers, and caveats materialized on the server.
+4. **Security & Hardening**:
+   - Per-request cryptographic script CSP nonces via `src/proxy.ts` (`'strict-dynamic'`), HTTP security headers in `next.config.js`, `16 KiB` streaming body limit in `POST /api/recommend`, atomic Upstash Redis rate limiting (`429` + `Retry-After`) with deterministic-only degradation in unconfigured serverless production, and redacted structured logs.
 
 ---
 
-## Getting Started
+## API Contracts
 
-### 1. Install Dependencies
-```bash
-npm install
-```
+- **`GET /api/aqi?city=<name>&fresh=0|1`** or **`GET /api/aqi?lat=<num>&lon=<num>&fresh=0|1`**
+  Returns `AirQualityData` with `observationType`, `aqiScale`, `aqiScaleLabel`, `aqiBand`, `observedAt` (`null` if unknown), `fetchedAt`, `timestamp` (`observedAt`), `pollutants` (physical units or `null`), `pollutantSubIndices` (WAQI `iaqi`), `measurementMetadata`, `attributions`, `requestedLocation`, `forecastStatus`, `hourlyForecast`, and optional `dailyForecast`.
+- **`POST /api/recommend`**
+  Accepts a strict JSON payload up to `16 KiB` (`{ city | coordinates, persona, routine, notes, forceRefresh }`) and returns `{ success, airQuality, plan }` with `plan.guidanceMetadata` (`confidence`, `isStale`, `isUnavailable`, `sourceModel`, `assumptions`, `healthDisclaimer`) and `null` for unquantified reduction percentages (`overallExposureReduction`, `exposureReductionPercent`).
 
-### 2. Configure Environment Variables (Optional)
-```bash
-cp .env.example .env.local
-```
-Set `GEMINI_API_KEY` (Google AI Studio) and optionally `WAQI_API_TOKEN`. Even without API tokens, VayuMitra uses the zero-key Open-Meteo live atmospheric grid and calibrated deterministic reasoning engine.
+---
 
-### 3. Verify & Run
+## Local Development & Verification
+
+Use **Node.js `24.x` LTS** (see `.nvmrc` and `package.json#engines`).
+
 ```bash
-npm test
-npm run lint
-npm run build
-npm start
-```
-For local development:
-```bash
+npm ci
+cp .env.example .env.local   # optional: configure GEMINI_API_KEY, WAQI_API_TOKEN, UPSTASH_REDIS_REST_*
 npm run dev
 ```
-Open https://vayumitra-rosy.vercel.app/
+
+Open [http://localhost:3000](http://localhost:3000) in your browser.
+
+### Quality & Verification Commands
+
+```bash
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npm audit --audit-level=high
+```

@@ -49,7 +49,7 @@ export const ActionCards: React.FC<ActionCardsProps> = ({ plan }) => {
           <ArrowUpRight className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 mt-0.5 flex-shrink-0" aria-hidden="true" />
           <div className="text-xs">
             <span className="font-semibold text-emerald-900 dark:text-emerald-200 block mb-0.5">
-              Why &amp; Health Impact:
+              Exposure Mechanism:
             </span>
             <span className="text-emerald-800 dark:text-emerald-300/90 leading-snug text-[11px]">
               {item.impactJustification}
@@ -59,7 +59,9 @@ export const ActionCards: React.FC<ActionCardsProps> = ({ plan }) => {
 
         <div className="mt-2.5 flex items-center justify-between text-[11px]">
           <span className="font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-100/70 dark:bg-emerald-900/50 px-2 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">
-            ~{item.exposureReductionPercent}% Less Inhalation
+            {item.exposureReductionPercent !== null && item.exposureReductionPercent !== undefined
+              ? `~${item.exposureReductionPercent}% Est. Reduction`
+              : 'Qualitative Mitigation'}
           </span>
           <span className="text-slate-600 dark:text-slate-400 font-medium">Difficulty: {item.difficulty}</span>
         </div>
@@ -129,7 +131,7 @@ export const ActionCards: React.FC<ActionCardsProps> = ({ plan }) => {
         </div>
 
         <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-          Grounded in Verified Station Metrics
+          Context: {plan.guidanceMetadata.aqiScaleLabel}
         </span>
       </div>
 

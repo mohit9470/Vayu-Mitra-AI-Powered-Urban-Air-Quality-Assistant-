@@ -6,6 +6,7 @@ import { TactileButton } from './TactileButton';
 
 interface PersonaSelectorProps {
   userContext: UserContext;
+  activeLocationLabel: string;
   onChangeUserContext: (updated: UserContext) => void;
   onSelectCity: (city: string) => void;
   onUseLiveLocation: () => void;
@@ -59,6 +60,7 @@ const COMMUTE_MODES: Array<{
 
 export const PersonaSelector: React.FC<PersonaSelectorProps> = ({
   userContext,
+  activeLocationLabel,
   onChangeUserContext,
   onSelectCity,
   onUseLiveLocation,
@@ -67,9 +69,7 @@ export const PersonaSelector: React.FC<PersonaSelectorProps> = ({
   isLocating,
   isLiveLocationActive,
 }) => {
-  const isKnownCity = INDIAN_MONITORED_CITIES.some(
-    (c) => c.city.toLowerCase() === userContext.city.toLowerCase()
-  );
+  const selectValue = isLiveLocationActive ? '__gps__' : userContext.city;
 
   return (
     <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm transition-colors">
@@ -95,13 +95,17 @@ export const PersonaSelector: React.FC<PersonaSelectorProps> = ({
           </label>
           <select
             id="city-select"
-            value={userContext.city}
-            onChange={(e) => onSelectCity(e.target.value)}
+            value={selectValue}
+            onChange={(e) => {
+              if (e.target.value !== '__gps__') {
+                onSelectCity(e.target.value);
+              }
+            }}
             className="w-full text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500 font-medium"
           >
-            {!isKnownCity && (
-              <option value={userContext.city}>
-                Live GPS: {userContext.city}
+            {isLiveLocationActive && (
+              <option value="__gps__">
+                Live GPS: {activeLocationLabel}
               </option>
             )}
             {INDIAN_MONITORED_CITIES.map((c) => (

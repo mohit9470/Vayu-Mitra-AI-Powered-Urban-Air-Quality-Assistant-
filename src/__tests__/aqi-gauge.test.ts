@@ -8,9 +8,10 @@ describe('AQIRadialGauge Geometry & Clamping', () => {
     expect(neg.progress).toBe(0);
     expect(neg.targetOffset).toBeCloseTo(neg.arcLength, 6);
 
-    const zero = computeGaugeMetrics(0, 190);
-    expect(zero.progress).toBe(0);
-    expect(zero.targetOffset).toBeCloseTo(zero.arcLength, 6);
+    const nullVal = computeGaugeMetrics(null, 190);
+    expect(nullVal.clampedAQI).toBe(0);
+    expect(nullVal.progress).toBe(0);
+    expect(nullVal.targetOffset).toBeCloseTo(nullVal.arcLength, 6);
 
     const mid = computeGaugeMetrics(250, 190);
     expect(mid.progress).toBe(0.5);
@@ -41,7 +42,7 @@ describe('AQIRadialGauge Geometry & Clamping', () => {
     const low = computeGaugeMetrics(45, 190);
     const cross180 = computeGaugeMetrics(388, 190);
     expect(low.trackPath).toBe(cross180.trackPath);
-    expect(low.trackPath).toContain(' 1 1 '); // Fixed largeArcFlag=1 and clockwise sweepFlag=1
+    expect(low.trackPath).toContain(' 1 1 ');
     expect(low.circumference).toBeGreaterThan(low.arcLength);
   });
 });

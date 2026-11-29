@@ -111,7 +111,7 @@ export const AdoptedChecklist: React.FC<AdoptedChecklistProps> = ({ items = [] }
       {totalCount > 0 && progressPercent === 100 && (
         <div className="mt-4 p-3 bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 rounded-xl text-xs font-semibold flex items-center space-x-2 border border-emerald-300 dark:border-emerald-800">
           <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400 flex-shrink-0" aria-hidden="true" />
-          <span>Maximum protection achieved today! Your household&apos;s exposure is minimized.</span>
+          <span>Checklist completed for today. Continue checking live local conditions before outdoor activity.</span>
         </div>
       )}
     </div>

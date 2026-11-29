@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getAirQuality } from '@/lib/aqi-service';
 import { sanitizeText } from '@/lib/constants';
+import { createRequestId, logUpstreamEvent } from '@/lib/logger';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
@@ -24,12 +25,21 @@ const aqiQuerySchema = z.object({
 });
 
 export async function GET(request: NextRequest) {
+  const requestId = createRequestId();
+  const started = Date.now();
   const ip = getClientIp(request);
-  const limit = checkRateLimit(`aqi:${ip}`, AQI_RATE_LIMIT, RATE_WINDOW_MS);
+  const limit = await checkRateLimit(`aqi:${ip}`, AQI_RATE_LIMIT, RATE_WINDOW_MS, requestId);
+
   if (!limit.allowed) {
     return NextResponse.json(
       { error: 'Too many requests. Please try again shortly.' },
-      { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } }
+      {
+        status: 429,
+        headers: {
+          'Retry-After': String(limit.retryAfterSeconds),
+          'Cache-Control': 'no-store',
+        },
+      }
     );
   }
 
@@ -43,7 +53,7 @@ export async function GET(request: NextRequest) {
     if ((rawLat !== null) !== (rawLon !== null)) {
       return NextResponse.json(
         { error: 'Both lat and lon parameters are required together.' },
-        { status: 400 }
+        { status: 400, headers: { 'Cache-Control': 'no-store' } }
       );
     }
 
@@ -57,25 +67,35 @@ export async function GET(request: NextRequest) {
     if (!parsed.success) {
       return NextResponse.json(
         { error: 'Invalid query parameters.' },
-        { status: 400 }
+        { status: 400, headers: { 'Cache-Control': 'no-store' } }
       );
     }
 
     const { lat, lon, city, fresh } = parsed.data;
     const forceRefresh = fresh === '1';
 
-    if (lat !== undefined && lon !== undefined) {
-      const data = await getAirQuality({ lat, lon, forceRefresh });
-      return NextResponse.json(data);
-    }
+    const data =
+      lat !== undefined && lon !== undefined
+        ? await getAirQuality({ lat, lon, forceRefresh, requestId })
+        : await getAirQuality({ city: city ?? 'Delhi', forceRefresh, requestId });
 
-    const data = await getAirQuality({ city: city ?? 'Delhi', forceRefresh });
-    return NextResponse.json(data);
-  } catch (error) {
-    console.error('[API /aqi] Error:', error instanceof Error ? error.message : 'Unknown error');
+    return NextResponse.json(data, {
+      headers: {
+        'Cache-Control': 'no-store',
+        'X-RateLimit-Backend': limit.backend,
+      },
+    });
+  } catch {
+    logUpstreamEvent('error', 'api_aqi_unhandled', {
+      requestId,
+      provider: 'internal',
+      latencyMs: Date.now() - started,
+      status: 'error',
+      fallbackReason: 'unexpected_route_error',
+    });
     return NextResponse.json(
       { error: 'Unable to fetch air quality data' },
-      { status: 500 }
+      { status: 500, headers: { 'Cache-Control': 'no-store' } }
     );
   }
 }
