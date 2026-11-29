@@ -1,10 +1,8 @@
 import React from 'react';
 import { LocateFixed, Radio } from 'lucide-react';
-import { Coordinates } from '@/types/aqi';
 
 interface LocationQuickBarProps {
   activeCity: string;
-  coordinates: Coordinates | null;
   onUseLiveLocation: () => void;
   isLocating: boolean;
   isLiveLocationActive: boolean;
@@ -12,7 +10,6 @@ interface LocationQuickBarProps {
 
 export const LocationQuickBar: React.FC<LocationQuickBarProps> = ({
   activeCity,
-  coordinates,
   onUseLiveLocation,
   isLocating,
   isLiveLocationActive,
@@ -40,21 +37,16 @@ export const LocationQuickBar: React.FC<LocationQuickBarProps> = ({
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {isLocating ? (
                 'Requesting browser location permission to fetch your local AQI...'
-              ) : isLiveLocationActive && coordinates ? (
-                <span>
-                  Live GPS active near <strong className="text-slate-800 dark:text-slate-200">{activeCity}</strong>
-                  {!/^GPS\s*\(/i.test(activeCity) && (
-                    <>
-                      {' '}
-                      <span className="font-mono text-[11px]">
-                        ({coordinates.latitude.toFixed(2)}°, {coordinates.longitude.toFixed(2)}°)
-                      </span>
-                    </>
-                  )}
-                </span>
+              ) : isLiveLocationActive ? (
+                activeCity === 'Current location' ? 'GPS location detected.' : (
+                  <span>
+                    {/^(GPS\s*\(|Near\s+)/i.test(activeCity) ? 'Current location: ' : 'Live GPS active near '}
+                    <strong className="text-slate-800 dark:text-slate-200">{activeCity}</strong>
+                  </span>
+                )
               ) : (
                 <span>
-                  Showing <strong className="text-slate-800 dark:text-slate-200">{activeCity}</strong> telemetry — allow location access for automatic local updates
+                  Selected city: <strong className="text-slate-800 dark:text-slate-200">{activeCity}</strong>
                 </span>
               )}
             </p>

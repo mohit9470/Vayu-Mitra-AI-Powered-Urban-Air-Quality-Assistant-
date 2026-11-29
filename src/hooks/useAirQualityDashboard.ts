@@ -14,6 +14,9 @@ export const AUTO_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 export const MANUAL_REFRESH_COOLDOWN_MS = 15 * 1000;
 export const CONTEXT_STORAGE_KEY = 'vayumitra_user_context';
 const REVERSE_GEOCODE_TIMEOUT_MS = 2500;
+const TELEMETRY_RECOVERY_DELAY_MS = 2500;
+const TELEMETRY_TIMEOUT_MS = 20_000;
+const RECOMMENDATION_TIMEOUT_MS = 30_000;
 
 /**
  * Formats client-side reverse geocoding fields into a clean deduplicated place label
@@ -227,6 +230,23 @@ function persistLocalContext(ctx: UserContext): void {
   }
 }
 
+function hasTelemetry(value: unknown): value is AirQualityData {
+  if (!value || typeof value !== 'object') return false;
+  const reading = value as Partial<AirQualityData>;
+  return typeof reading.city === 'string' &&
+    typeof reading.requestedLocation?.label === 'string' &&
+    !!reading.forecastStatus && !!reading.measurementMetadata && !!reading.pollutants &&
+    Array.isArray(reading.hourlyForecast) && Array.isArray(reading.attributions);
+}
+
+function requestDeadline(controller: AbortController, ms: number) {
+  return window.setTimeout(() => controller.abort(new DOMException('Request timed out', 'TimeoutError')), ms);
+}
+
+function isAbort(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError';
+}
+
 export function useAirQualityDashboard() {
   const [locationMode, setLocationMode] = useState<LocationMode>('city');
   const [liveCoords, setLiveCoords] = useState<Coordinates | null>(null);
@@ -240,6 +260,8 @@ export function useAirQualityDashboard() {
   const [isLocating, setIsLocating] = useState<boolean>(false);
   const [autoRefreshEnabled, setAutoRefreshEnabled] = useState<boolean>(true);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
+  const [planError, setPlanError] = useState<string | null>(null);
+  const [telemetryError, setTelemetryError] = useState<string | null>(null);
 
   const locationModeRef = useRef(locationMode);
   const userContextRef = useRef(userContext);
@@ -306,117 +328,39 @@ export function useAirQualityDashboard() {
     aqiAbortRef.current?.abort();
     planAbortRef.current?.abort();
     geoLabelAbortRef.current?.abort();
+    aqiAbortRef.current = null;
+    planAbortRef.current = null;
     setIsLoadingAQI(false);
+    setIsLoadingPlan(false);
+    setTelemetryError(null);
+    setPlanError(null);
+    setAirQuality(null);
+    setPlan(null);
+    setPlanSnapshot(null);
     return nextLocEpoch;
   }, []);
 
-  const fetchPlanForState = useCallback(
-    async (
-      context: UserContext,
-      mode: LocationMode,
-      coords: Coordinates | null,
-      forceRefresh = false,
-      preserveNotice = false
-    ) => {
-      planAbortRef.current?.abort();
-      const controller = new AbortController();
-      planAbortRef.current = controller;
-      const reqSeq = ++planSeqRef.current;
-      const telemToken = beginTelemetryWrite(telemetryOrderRef.current);
+  const applyTelemetry = useCallback((
+    reading: AirQualityData,
+    mode: LocationMode,
+    token: ReturnType<typeof beginTelemetryWrite>
+  ) => {
+    if (!commitTelemetryWrite(telemetryOrderRef.current, token)) return;
+    setAirQuality(reading);
+    setTelemetryError(null);
+    if (mode === 'gps' && !/^GPS\s*\(/i.test(reading.city)) {
+      setGpsLabel((previous) => previous || reading.city);
+    }
+  }, []);
 
-      setIsLoadingPlan(true);
-      if (!preserveNotice) {
-        setErrorNotice(null);
-      }
-
-      try {
-        const locationPayload = buildLocationRequestPayload(mode, context.city, coords);
-        const response = await fetch('/api/recommend', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ...locationPayload,
-            persona: context.persona,
-            routine: context.routine,
-            notes: context.notes,
-            forceRefresh,
-          }),
-          signal: controller.signal,
-        });
-
-        if (
-          reqSeq !== planSeqRef.current ||
-          telemToken.locationEpoch !== telemetryOrderRef.current.locationEpoch
-        ) {
-          return;
-        }
-
-        if (!response.ok) {
-          setErrorNotice(
-            response.status === 429
-              ? 'Rate limit reached. Please wait a few seconds before retrying.'
-              : 'Unable to fetch live telemetry plan. Please verify inputs or retry.'
-          );
-          return;
-        }
-
-        const json = (await response.json()) as {
-          airQuality?: AirQualityData;
-          plan?: RecommendationResponse;
-        };
-        if (
-          reqSeq !== planSeqRef.current ||
-          telemToken.locationEpoch !== telemetryOrderRef.current.locationEpoch
-        ) {
-          return;
-        }
-
-        // Only advance displayed gauge/location telemetry if no newer telemetry write succeeded first
-        if (json.airQuality && commitTelemetryWrite(telemetryOrderRef.current, telemToken)) {
-          setAirQuality(json.airQuality);
-          if (mode === 'gps') {
-            const fallbackCity = json.airQuality.city;
-            setGpsLabel((prev) => prev || (!/^GPS\s*\(/i.test(fallbackCity) ? fallbackCity : prev));
-          }
-        }
-        if (json.plan) {
-          setPlan(json.plan);
-          if (json.airQuality) {
-            setPlanSnapshot({
-              locationKey: json.airQuality.requestedLocation.label,
-              aqi: json.airQuality.aqi,
-              aqiBand: json.airQuality.aqiBand,
-              observedAt: json.airQuality.observedAt,
-              contextSignature: buildContextSignature(context, mode, coords),
-            });
-          }
-        }
-      } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') return;
-        if (
-          reqSeq === planSeqRef.current &&
-          telemToken.locationEpoch === telemetryOrderRef.current.locationEpoch
-        ) {
-          setErrorNotice('Network or telemetry connection interruption. Please retry in a moment.');
-        }
-      } finally {
-        if (reqSeq === planSeqRef.current) {
-          setIsLoadingPlan(false);
-        }
-      }
-    },
-    []
-  );
-
-  // Telemetry-only refresh (never triggers paid Gemini recommendation regeneration automatically)
-  const refreshAQI = useCallback(async (isManual = true) => {
-    const activeMode = locationModeRef.current;
-    const activeCoords = liveCoordsRef.current;
+  const refreshAQI = useCallback(async (trigger: 'manual' | 'background' | 'recovery' = 'manual') => {
+    const mode = locationModeRef.current;
+    const coords = liveCoordsRef.current;
     const activeCity = userContextRef.current.city;
-    if (activeMode === 'gps' && !activeCoords) return;
-    if (activeMode === 'city' && !activeCity) return;
+    if (mode === 'gps' ? !coords : !activeCity) return;
+    if (trigger !== 'manual' && aqiAbortRef.current) return;
 
-    if (isManual) {
+    if (trigger === 'manual') {
       const elapsed = Date.now() - lastManualRefreshAtRef.current;
       if (elapsed < MANUAL_REFRESH_COOLDOWN_MS) {
         const waitSec = Math.ceil((MANUAL_REFRESH_COOLDOWN_MS - elapsed) / 1000);
@@ -424,70 +368,135 @@ export function useAirQualityDashboard() {
         return;
       }
       lastManualRefreshAtRef.current = Date.now();
+      setErrorNotice(null);
     }
 
     aqiAbortRef.current?.abort();
     const controller = new AbortController();
     aqiAbortRef.current = controller;
     const reqSeq = ++aqiSeqRef.current;
-    const telemToken = beginTelemetryWrite(telemetryOrderRef.current);
+    const token = beginTelemetryWrite(telemetryOrderRef.current);
+    const isCurrent = () => reqSeq === aqiSeqRef.current &&
+      token.locationEpoch === telemetryOrderRef.current.locationEpoch;
+    const reportFailure = trigger !== 'background' || telemetryOrderRef.current.appliedSeq === 0;
+    const timeout = requestDeadline(controller, TELEMETRY_TIMEOUT_MS);
 
     setIsLoadingAQI(true);
-    if (isManual) setErrorNotice(null);
+    if (reportFailure) setTelemetryError(null);
 
     try {
-      const { coordinates, city } = buildLocationRequestPayload(activeMode, activeCity, activeCoords);
+      const { coordinates, city } = buildLocationRequestPayload(mode, activeCity, coords);
       const params = coordinates
         ? `lat=${coordinates.latitude}&lon=${coordinates.longitude}`
         : `city=${encodeURIComponent(city ?? DEFAULT_CONTEXT.city)}`;
-      const freshParam = isManual ? '&fresh=1' : '';
-      const response = await fetch(`/api/aqi?${params}${freshParam}`, {
-        signal: controller.signal,
-      });
-
-      if (
-        reqSeq !== aqiSeqRef.current ||
-        telemToken.locationEpoch !== telemetryOrderRef.current.locationEpoch
-      ) {
+      const fresh = trigger === 'background' ? '' : '&fresh=1';
+      const response = await fetch(`/api/aqi?${params}${fresh}`, { signal: controller.signal });
+      if (!isCurrent()) return;
+      if (!response.ok) {
+        if (reportFailure) {
+          setTelemetryError(response.status === 429
+            ? 'Air-quality requests are temporarily rate limited. Try again shortly.'
+            : 'Couldn’t load air-quality readings. Retry or choose a city.');
+        }
         return;
       }
-
-      if (response.ok) {
-        const data = (await response.json()) as AirQualityData;
-        if (
-          reqSeq !== aqiSeqRef.current ||
-          telemToken.locationEpoch !== telemetryOrderRef.current.locationEpoch
-        ) {
-          return;
-        }
-        if (commitTelemetryWrite(telemetryOrderRef.current, telemToken)) {
-          setAirQuality(data);
-          if (activeMode === 'gps') {
-            setGpsLabel((prev) => prev || (!/^GPS\s*\(/i.test(data.city) ? data.city : prev));
-          }
-        }
-      } else if (isManual) {
-        setErrorNotice(
-          response.status === 429
-            ? 'Rate limit reached while syncing telemetry. Please wait briefly.'
-            : 'Unable to refresh station feed at this moment. Showing latest recorded metrics.'
-        );
-      }
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return;
-      if (
-        isManual &&
-        reqSeq === aqiSeqRef.current &&
-        telemToken.locationEpoch === telemetryOrderRef.current.locationEpoch
-      ) {
-        setErrorNotice('Station synchronization failed. Showing latest loaded telemetry.');
+      const reading: unknown = await response.json();
+      if (!isCurrent()) return;
+      if (!hasTelemetry(reading)) throw new Error('Missing telemetry');
+      applyTelemetry(reading, mode, token);
+    } catch (error) {
+      if (isCurrent() && reportFailure && !isAbort(error)) {
+        setTelemetryError('Couldn’t load air-quality readings. Retry or choose a city.');
       }
     } finally {
-      if (reqSeq === aqiSeqRef.current) {
+      window.clearTimeout(timeout);
+      if (aqiAbortRef.current === controller) {
+        aqiAbortRef.current = null;
         setIsLoadingAQI(false);
       }
     }
-  }, []);
+  }, [applyTelemetry]);
+
+  const fetchPlanForState = useCallback(
+    async (context: UserContext, mode: LocationMode, coords: Coordinates | null, forceRefresh = false) => {
+      planAbortRef.current?.abort();
+      const controller = new AbortController();
+      planAbortRef.current = controller;
+      const reqSeq = ++planSeqRef.current;
+      const token = beginTelemetryWrite(telemetryOrderRef.current);
+      const isCurrent = () => reqSeq === planSeqRef.current &&
+        token.locationEpoch === telemetryOrderRef.current.locationEpoch;
+      let startedRecovery = false;
+      const recoverTelemetry = () => {
+        if (!isCurrent() || startedRecovery || telemetryOrderRef.current.appliedSeq > 0 || aqiAbortRef.current) return;
+        startedRecovery = true;
+        void refreshAQI('recovery');
+      };
+      const recoveryTimer = telemetryOrderRef.current.appliedSeq === 0
+        ? window.setTimeout(recoverTelemetry, TELEMETRY_RECOVERY_DELAY_MS)
+        : undefined;
+      const timeout = requestDeadline(controller, RECOMMENDATION_TIMEOUT_MS);
+      const failPlan = (message: string) => {
+        setPlanError(message);
+        recoverTelemetry();
+      };
+
+      setIsLoadingPlan(true);
+      setPlanError(null);
+
+      try {
+        const location = buildLocationRequestPayload(mode, context.city, coords);
+        const response = await fetch('/api/recommend', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...location, persona: context.persona, routine: context.routine, notes: context.notes, forceRefresh }),
+          signal: controller.signal,
+        });
+
+        if (!isCurrent()) return;
+        if (!response.ok) {
+          failPlan(response.status === 429
+            ? 'Recommendations are temporarily rate limited. Try updating the plan again shortly.'
+            : 'Couldn’t update your action plan. You can retry below.');
+          return;
+        }
+
+        const result = await response.json() as { airQuality?: unknown; plan?: RecommendationResponse } | null;
+        if (!isCurrent()) return;
+        if (!hasTelemetry(result?.airQuality)) {
+          failPlan('Couldn’t update your action plan. You can retry below.');
+          return;
+        }
+
+        const reading = result.airQuality;
+        applyTelemetry(reading, mode, token);
+        if (!result.plan) {
+          failPlan('Couldn’t update your action plan. You can retry below.');
+          return;
+        }
+        setPlan(result.plan);
+        setPlanSnapshot({
+          locationKey: reading.requestedLocation.label,
+          aqi: reading.aqi,
+          aqiBand: reading.aqiBand,
+          observedAt: reading.observedAt,
+          contextSignature: buildContextSignature(context, mode, coords),
+        });
+      } catch (error) {
+        if (isCurrent() && !isAbort(error)) {
+          failPlan('Couldn’t update your action plan. You can retry below.');
+        }
+      } finally {
+        window.clearTimeout(recoveryTimer);
+        window.clearTimeout(timeout);
+        if (planAbortRef.current === controller) {
+          planAbortRef.current = null;
+          setIsLoadingPlan(false);
+        }
+      }
+    },
+    [applyTelemetry, refreshAQI]
+  );
 
   // Request live browser location on startup and initialize saved manual city cleanly
   useEffect(() => {
@@ -503,8 +512,8 @@ export function useAirQualityDashboard() {
       if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
         locationModeRef.current = 'city';
         setLocationMode('city');
-        setErrorNotice('Geolocation is not supported in this browser. Showing saved city telemetry.');
-        fetchPlanForState(initial, 'city', null, false, true);
+        setErrorNotice('Geolocation is not supported in this browser. Using your saved city.');
+        fetchPlanForState(initial, 'city', null);
         return;
       }
 
@@ -524,7 +533,7 @@ export function useAirQualityDashboard() {
           setGpsLabel(null);
           setIsLocating(false);
           resolveBrowserLocationName(coords, locEpoch);
-          fetchPlanForState(initial, 'gps', coords, true);
+          fetchPlanForState(userContextRef.current, 'gps', coords, true);
         },
         (geoError) => {
           if (cancelled || epoch !== geoEpochRef.current) return;
@@ -534,10 +543,10 @@ export function useAirQualityDashboard() {
           const denied = geoError.code === geoError.PERMISSION_DENIED;
           if (denied) {
             setErrorNotice(
-              'Location permission was denied. Showing saved city telemetry; you can switch cities below.'
+              'Location permission was denied. Using your saved city; you can switch cities below.'
             );
           }
-          fetchPlanForState(initial, 'city', null, false, denied);
+          fetchPlanForState(userContextRef.current, 'city', null);
         },
         { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
       );
@@ -553,7 +562,7 @@ export function useAirQualityDashboard() {
     if (!autoRefreshEnabled) return;
     const intervalId = window.setInterval(() => {
       if (typeof document === 'undefined' || !document.hidden) {
-        refreshAQI(false);
+        refreshAQI('background');
       }
     }, AUTO_REFRESH_INTERVAL_MS);
     return () => window.clearInterval(intervalId);
@@ -563,6 +572,7 @@ export function useAirQualityDashboard() {
     (city: string) => {
       geoEpochRef.current += 1;
       invalidatePendingForLocationChange();
+      setErrorNotice(null);
       setIsLocating(false);
       locationModeRef.current = 'city';
       liveCoordsRef.current = null;
@@ -586,8 +596,6 @@ export function useAirQualityDashboard() {
     }
 
     const epoch = ++geoEpochRef.current;
-    aqiSeqRef.current += 1;
-    aqiAbortRef.current?.abort();
     setIsLocating(true);
     setErrorNotice(null);
 
@@ -640,7 +648,7 @@ export function useAirQualityDashboard() {
   const isPlanStale = isPlanSnapshotStale(planSnapshot, airQuality, currentContextSignature);
   const activeLocationLabel =
     locationMode === 'gps'
-      ? gpsLabel || airQuality?.city || 'Live GPS Location'
+      ? gpsLabel || airQuality?.city || 'Current location'
       : userContext.city;
 
   const replaceRawGeoText = (text: string | undefined, aq: AirQualityData, resolvedName: string) => {
@@ -676,7 +684,6 @@ export function useAirQualityDashboard() {
 
   return {
     locationMode,
-    liveCoords,
     activeLocationLabel,
     airQuality: displayAirQuality,
     userContext,
@@ -687,6 +694,9 @@ export function useAirQualityDashboard() {
     isLocating,
     autoRefreshEnabled,
     errorNotice,
+    telemetryError,
+    planError,
+    setTelemetryError,
     setAutoRefreshEnabled,
     setErrorNotice,
     selectCity,

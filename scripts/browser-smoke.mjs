@@ -223,9 +223,16 @@ try {
   const consoleErrors = [];
   const pageErrors = [];
   const cspViolations = [];
+  let gpsPlanOffline = false;
+  let gpsTelemetryOffline = false;
+  let gpsGeocodeUnavailable = false;
+  let gpsPlanCalls = 0;
+  let pausedGpsPlan;
 
   page.on('console', (msg) => {
-    if (msg.type() === 'error') consoleErrors.push(msg.text());
+    const expectedServiceError = (gpsPlanOffline || gpsTelemetryOffline) &&
+      /^Failed to load resource: the server responded with a status of 503\b/.test(msg.text());
+    if (msg.type() === 'error' && !expectedServiceError) consoleErrors.push(msg.text());
   });
   page.on('pageerror', (err) => pageErrors.push(err.message));
   await page.exposeFunction('__recordCspViolation', (directive) => cspViolations.push(directive));
@@ -255,6 +262,14 @@ try {
       }
     }
     const isGps = Boolean(body?.coordinates);
+    if (isGps) {
+      gpsPlanCalls += 1;
+      if (pausedGpsPlan) await pausedGpsPlan;
+      if (gpsPlanOffline) {
+        await route.fulfill({ status: 503, json: { error: 'Recommendations temporarily unavailable' } });
+        return;
+      }
+    }
     const label = isGps
       ? `GPS (${body.coordinates.latitude.toFixed(2)}°, ${body.coordinates.longitude.toFixed(2)}°)`
       : city;
@@ -273,6 +288,10 @@ try {
   });
 
   await page.route('https://api.bigdatacloud.net/data/reverse-geocode-client**', async (route) => {
+    if (gpsGeocodeUnavailable) {
+      await route.fulfill({ status: 200, json: {} });
+      return;
+    }
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -288,6 +307,23 @@ try {
   await page.route('**/api/aqi**', async (route) => {
     syncCalls += 1;
     const url = new URL(route.request().url());
+    const lat = url.searchParams.get('lat');
+    const lon = url.searchParams.get('lon');
+    if (lat !== null && lon !== null) {
+      assert.equal(lat, '26.91');
+      assert.equal(lon, '75.79');
+      if (gpsTelemetryOffline) {
+        await route.fulfill({ status: 503, json: { error: 'Readings temporarily unavailable' } });
+      } else {
+        const label = `GPS (${lat}°, ${lon}°)`;
+        const reading = makeMockAirQuality(label, 195);
+        await route.fulfill({
+          status: 200,
+          json: { ...reading, isLiveLocation: true, requestedLocation: { mode: 'coordinates', label } },
+        });
+      }
+      return;
+    }
     const city = url.searchParams.get('city') || 'Kolkata';
     const aq = makeMockAirQuality(city, 420);
     await route.fulfill({
@@ -374,6 +410,48 @@ try {
   await page.getByText(/Live GPS active near Malviya Nagar, Jaipur, Rajasthan/i).waitFor({ timeout: 5000 });
   const gpsOptionText = await page.locator('#city-select option[value="__gps__"]').textContent();
   assert.equal(gpsOptionText?.trim(), 'Live GPS: Malviya Nagar, Jaipur, Rajasthan');
+
+  // 6. A failed GPS recommendation falls back to the telemetry endpoint for the same location.
+  const locationBar = page.getByRole('region', { name: 'Live location status' });
+  const refreshGps = locationBar.getByRole('button', { name: 'Refresh Live GPS' });
+  const gpsReading = page.getByRole('img', { name: /195/ });
+  gpsPlanOffline = true;
+  gpsGeocodeUnavailable = true;
+  await refreshGps.click();
+  await gpsReading.waitFor();
+  await page.getByText('Couldn’t update your action plan. You can retry below.').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Retry air quality' }).count(), 0);
+  assert.equal((await locationBar.textContent()).match(/26\.91/g)?.length, 1);
+  assert.equal((await page.locator('#city-select option[value="__gps__"]').textContent())?.trim(), 'GPS (26.91°, 75.79°)');
+
+  // 7. If both fail, the main panel retries readings independently of recommendations.
+  gpsTelemetryOffline = true;
+  await refreshGps.click();
+  await page.getByText('Couldn’t load air-quality readings. Retry or choose a city.').waitFor();
+  assert.equal(await gpsReading.count(), 0);
+  const plansBeforeRetry = gpsPlanCalls;
+  gpsTelemetryOffline = false;
+  await page.getByRole('button', { name: 'Retry air quality' }).click();
+  await gpsReading.waitFor();
+  assert.equal(gpsPlanCalls, plansBeforeRetry);
+
+  gpsPlanOffline = false;
+  await page.getByRole('button', { name: 'Update Personalized Daily Plan' }).click();
+  await page.getByRole('img', { name: /155/ }).waitFor();
+  assert.equal(await page.getByText('Couldn’t update your action plan. You can retry below.').count(), 0);
+
+  // 8. Readings also recover while a slow recommendation is still pending.
+  let resumeGpsPlan;
+  pausedGpsPlan = new Promise((resolve) => { resumeGpsPlan = resolve; });
+  try {
+    await refreshGps.click();
+    await gpsReading.waitFor({ timeout: 8000 });
+    assert.equal(await page.getByText('Couldn’t update your action plan. You can retry below.').count(), 0);
+  } finally {
+    resumeGpsPlan();
+    pausedGpsPlan = null;
+  }
+  await page.getByText('For GPS (26.91°, 75.79°) • Scale Index: 155').waitFor();
 
   assert.deepEqual(cspViolations, [], `Unexpected CSP violations: ${cspViolations.join(', ')}`);
   assert.deepEqual(pageErrors, [], `Unexpected uncaught page errors: ${pageErrors.join(', ')}`);
