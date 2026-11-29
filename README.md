@@ -20,7 +20,7 @@ A Next.js App Router web application providing source-attributed air quality tel
 2. **Geolocation Privacy & Request Coordination**:
    - Requests browser location on startup (`navigator.geolocation`) and falls back gracefully on denial or timeout.
    - Resolves exact locality/city names client-side directly from the browser (`api.bigdatacloud.net/data/reverse-geocode-client` allowed via `connect-src`) using rounded coordinates rather than calling a client-only geocoder from our server, falling back safely to station or coordinate labels if offline.
-   - Sends only the active mode (`city` or `coordinates`) per API call, keeps manual city selection separate from GPS display labels, and rounds GPS coordinates to `2` decimal places (`~1.1 km`) server-side before caching or forwarding to WAQI/Open-Meteo.
+   - Sends only the active mode (`city` or `coordinates`) per API call, keeps manual city selection separate from GPS display labels, and rounds GPS coordinates to `2` decimal places (`~1.1 km`) before requests to VayuMitra and again server-side for direct API callers.
    - Cancels superseded fetches (`AbortController`) and drops late callbacks so rapid switching remains consistent; background 5-minute polling refreshes telemetry without automatically spending paid Gemini quota.
 3. **Conservative Daily Guidance & Gemini Adapter**:
    - Deterministic rules (`src/lib/advisory-engine.ts`) derive health-sensitive actions from scale, observation confidence, freshness, and persona without fabricated reduction percentages, emissions claims, or medication directives.

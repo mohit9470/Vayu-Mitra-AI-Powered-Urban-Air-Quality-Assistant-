@@ -20,6 +20,15 @@ const geminiSelectionSchema = z
   })
   .strict();
 
+const geminiEnvelopeSchema = z.object({
+  candidates: z.tuple([z.object({
+    finishReason: z.string().optional(),
+    content: z.object({
+      parts: z.tuple([z.object({ text: z.string().optional() })], z.unknown()).optional(),
+    }).optional(),
+  })], z.unknown()),
+});
+
 function materializeByApprovedIds<T extends { id: string }>(
   ids: string[],
   approved: T[],
@@ -127,160 +136,74 @@ async function callGeminiAPI(
     },
   };
 
-  let res: Response;
+  const log = (
+    level: 'warn' | 'info',
+    event: string,
+    status: number | 'fallback' | 'timeout' | 'error' | 'blocked',
+    fallbackReason?: string,
+  ) => logUpstreamEvent(level, event, {
+    requestId, provider: 'gemini', latencyMs: Date.now() - started, status, fallbackReason,
+  });
+  const reject = (reason: string) => {
+    log('warn', 'upstream_payload_rejected', 'fallback', reason);
+    return null;
+  };
+
+  let response: Response;
   try {
-    res = await fetch(endpoint, {
+    response = await fetch(endpoint, {
       method: 'POST',
       cache: 'no-store',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
+      redirect: 'error',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
     });
-  } catch (err) {
-    logUpstreamEvent('warn', 'upstream_fetch_error', {
-      requestId,
-      provider: 'gemini',
-      latencyMs: Date.now() - started,
-      status: err instanceof Error && err.name === 'TimeoutError' ? 'timeout' : 'error',
-      fallbackReason: 'network_or_timeout',
-    });
+  } catch (error) {
+    const status = error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'error';
+    log('warn', 'upstream_fetch_error', status, 'network_or_timeout');
     return null;
   }
-
-  const latencyMs = Date.now() - started;
-  if (!res.ok) {
-    logUpstreamEvent('warn', 'upstream_fetch_failed', {
-      requestId,
-      provider: 'gemini',
-      latencyMs,
-      status: res.status,
-      fallbackReason: 'http_error',
-    });
+  if (!response.ok) {
+    log('warn', 'upstream_fetch_failed', response.status, 'http_error');
     return null;
   }
 
   let body: unknown;
   try {
-    body = await res.json();
+    body = await response.json();
   } catch {
-    logUpstreamEvent('warn', 'upstream_payload_rejected', {
-      requestId,
-      provider: 'gemini',
-      latencyMs,
-      status: 'fallback',
-      fallbackReason: 'invalid_response_envelope',
-    });
-    return null;
+    return reject('invalid_response_envelope');
   }
 
-  const candidate =
-    body && typeof body === 'object' && Array.isArray((body as Record<string, unknown>).candidates)
-      ? ((body as Record<string, unknown>).candidates as Array<Record<string, unknown>>)[0]
-      : undefined;
-
-  const finishReason =
-    candidate && typeof candidate.finishReason === 'string' ? candidate.finishReason : undefined;
-  if (finishReason !== 'STOP') {
-    logUpstreamEvent('warn', 'upstream_payload_blocked', {
-      requestId,
-      provider: 'gemini',
-      latencyMs,
-      status: 'blocked',
-      fallbackReason: finishReason
-        ? `finish_reason_${finishReason.toLowerCase()}`
-        : 'missing_finish_reason',
-    });
+  const envelope = geminiEnvelopeSchema.safeParse(body);
+  const candidate = envelope.data?.candidates[0];
+  if (candidate?.finishReason !== 'STOP') {
+    log('warn', 'upstream_payload_blocked', 'blocked', 'incomplete_generation');
     return null;
   }
+  const text = candidate.content?.parts?.[0]?.text?.trim();
+  if (!text) return reject('empty_output');
 
-  const content = candidate?.content as Record<string, unknown> | undefined;
-  const parts = Array.isArray(content?.parts) ? (content.parts as Array<Record<string, unknown>>) : [];
-  const rawText = typeof parts[0]?.text === 'string' ? parts[0].text : '';
-  if (!rawText.trim()) {
-    logUpstreamEvent('warn', 'upstream_payload_rejected', {
-      requestId,
-      provider: 'gemini',
-      latencyMs,
-      status: 'fallback',
-      fallbackReason: 'empty_output',
-    });
-    return null;
-  }
-
-  const cleaned = rawText
-    .trim()
-    .replace(/^```json\s*/i, '')
-    .replace(/^```\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
-
-  let parsedJson: unknown;
+  let parsed: unknown;
   try {
-    parsedJson = JSON.parse(cleaned);
+    parsed = JSON.parse(text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
   } catch {
-    logUpstreamEvent('warn', 'upstream_payload_rejected', {
-      requestId,
-      provider: 'gemini',
-      latencyMs,
-      status: 'fallback',
-      fallbackReason: 'malformed_json',
-    });
-    return null;
+    return reject('malformed_json');
   }
+  const selection = geminiSelectionSchema.safeParse(parsed);
+  if (!selection.success) return reject('schema_validation_failed');
 
-  const validated = geminiSelectionSchema.safeParse(parsedJson);
-  if (!validated.success) {
-    logUpstreamEvent('warn', 'upstream_payload_rejected', {
-      requestId,
-      provider: 'gemini',
-      latencyMs,
-      status: 'fallback',
-      fallbackReason: 'schema_validation_failed',
-    });
-    return null;
-  }
-
-  const orderedOutdoor = materializeByApprovedIds(
-    validated.data.outdoorOrder,
-    baseline.outdoorSchedulePlan,
-    true
-  );
-  const orderedIndoor = materializeByApprovedIds(
-    validated.data.indoorOrder,
-    baseline.indoorAirHacks,
-    true
-  );
-  const orderedCommute = materializeByApprovedIds(
-    validated.data.commuteOrder,
-    baseline.commuteAlternatives,
-    true
-  );
-  const selectedChecklist = materializeByApprovedIds(
-    validated.data.checklistIds,
-    baseline.actionChecklist,
-    false
-  );
-
+  const { outdoorOrder, indoorOrder, commuteOrder, checklistIds } = selection.data;
+  const orderedOutdoor = materializeByApprovedIds(outdoorOrder, baseline.outdoorSchedulePlan, true);
+  const orderedIndoor = materializeByApprovedIds(indoorOrder, baseline.indoorAirHacks, true);
+  const orderedCommute = materializeByApprovedIds(commuteOrder, baseline.commuteAlternatives, true);
+  const selectedChecklist = materializeByApprovedIds(checklistIds, baseline.actionChecklist, false);
   if (!orderedOutdoor || !orderedIndoor || !orderedCommute || !selectedChecklist) {
-    logUpstreamEvent('warn', 'upstream_payload_rejected', {
-      requestId,
-      provider: 'gemini',
-      latencyMs,
-      status: 'fallback',
-      fallbackReason: 'unapproved_selection_ids',
-    });
-    return null;
+    return reject('unapproved_selection_ids');
   }
 
-  logUpstreamEvent('info', 'upstream_fetch_ok', {
-    requestId,
-    provider: 'gemini',
-    latencyMs,
-    status: res.status,
-  });
+  log('info', 'upstream_fetch_ok', response.status);
 
   // Server materializes all user-visible text, numbers, health facts, and caveats from the approved baseline
   return {
@@ -310,9 +233,7 @@ export async function generateActionPlan(
   userContext: UserContext,
   options?: GenerateActionPlanOptions
 ): Promise<RecommendationResponse> {
-  const baseline = generateDeterministicPlan(airQuality, userContext, {
-    sourceModel: 'deterministic',
-  });
+  const baseline = generateDeterministicPlan(airQuality, userContext);
   const requestId = options?.requestId ?? createRequestId();
   const allowGemini = options?.allowGemini ?? true;
 

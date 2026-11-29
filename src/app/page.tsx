@@ -40,6 +40,9 @@ export default function Dashboard() {
 
   return (
     <div className="flex-1 flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 selection:bg-slate-800 selection:text-white transition-colors">
+      <a href="#dashboard-main" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:m-2 focus:rounded-md focus:bg-white focus:p-3 focus:text-slate-900">
+        Skip to main content
+      </a>
       <Header />
 
       <PersistentBanner
@@ -72,7 +75,7 @@ export default function Dashboard() {
         </div>
       )}
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-7">
+      <main id="dashboard-main" tabIndex={-1} className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-7">
         <LocationQuickBar
           activeCity={activeLocationLabel}
           coordinates={liveCoords}
@@ -134,13 +137,13 @@ export default function Dashboard() {
                 <button
                   type="button"
                   onClick={regeneratePlan}
-                  className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-teal-600 text-white text-xs font-semibold hover:bg-slate-800 dark:hover:bg-teal-500 transition-colors"
+                  className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-teal-700 text-white text-xs font-semibold hover:bg-slate-800 dark:hover:bg-teal-500 transition-colors"
                 >
                   Retry Connection
                 </button>
               </div>
             ) : (
-              <span className="text-sm font-semibold text-slate-500 dark:text-slate-400 animate-pulse">
+              <span className="text-sm font-semibold text-slate-500 dark:text-slate-400 motion-safe:animate-pulse">
                 Synchronizing with Atmospheric Telemetry...
               </span>
             )}
@@ -181,7 +184,7 @@ export default function Dashboard() {
                   type="button"
                   onClick={regeneratePlan}
                   disabled={isLoadingPlan}
-                  className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-teal-600 text-white font-semibold hover:bg-slate-800 dark:hover:bg-teal-500 transition-colors"
+                  className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-teal-700 text-white font-semibold hover:bg-slate-800 dark:hover:bg-teal-500 transition-colors"
                 >
                   <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Regenerate Plan</span>

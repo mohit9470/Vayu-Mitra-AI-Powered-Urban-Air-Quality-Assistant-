@@ -21,6 +21,11 @@ export const VALID_COMMUTE_MODES = new Set([
   'walking',
 ] as const);
 
+/** Round coordinates to two decimal places before sending telemetry requests. */
+export function minimizeCoordinate(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
 export function sanitizeText(value: unknown, maxLen = 100): string {
   if (typeof value !== 'string') return '';
   return value.replace(/[\r\n\t\x00-\x1F\x7F]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLen);
@@ -108,7 +113,7 @@ const istShortDateFormatter = new Intl.DateTimeFormat('en-GB', {
 });
 
 export function getISTDateKey(isoOrMs: string | number): string | null {
-  const dt = typeof isoOrMs === 'number' ? new Date(isoOrMs) : new Date(isoOrMs);
+  const dt = new Date(isoOrMs);
   if (Number.isNaN(dt.getTime())) return null;
   return istDayKeyFormatter.format(dt);
 }
@@ -222,9 +227,6 @@ export function getCPCBCategory(aqi: number): AQICategory {
   if (aqi <= 400) return 'Very Poor';
   return 'Severe';
 }
-
-export const getAQICategory = getCPCBCategory;
-
 export function getUSEPACategory(aqi: number): AQICategory {
   if (aqi <= 50) return 'Good';
   if (aqi <= 100) return 'Moderate';

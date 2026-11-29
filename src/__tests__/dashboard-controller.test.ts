@@ -58,7 +58,7 @@ describe('Dashboard Controller Helpers & Edge Cases', () => {
     expect(buildLocationRequestPayload('city', 'Pune', { latitude: 12.9, longitude: 77.6 })).toEqual({
       city: 'Pune',
     });
-    expect(buildLocationRequestPayload('gps', 'Pune', { latitude: 12.9, longitude: 77.6 })).toEqual({
+    expect(buildLocationRequestPayload('gps', 'Pune', { latitude: 12.901234, longitude: 77.604321 })).toEqual({
       coordinates: { latitude: 12.9, longitude: 77.6 },
     });
   });

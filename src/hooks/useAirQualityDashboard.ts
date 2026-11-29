@@ -8,7 +8,7 @@ import {
   RecommendationResponse,
   UserContext,
 } from '@/types/aqi';
-import { sanitizeText, VALID_COMMUTE_MODES, VALID_PERSONAS } from '@/lib/constants';
+import { minimizeCoordinate, sanitizeText, VALID_COMMUTE_MODES, VALID_PERSONAS } from '@/lib/constants';
 
 export const AUTO_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 export const MANUAL_REFRESH_COOLDOWN_MS = 15 * 1000;
@@ -99,7 +99,7 @@ export function commitTelemetryWrite(
 export function buildContextSignature(context: UserContext, mode: LocationMode, coords: Coordinates | null): string {
   const locationPart =
     mode === 'gps' && coords
-      ? `gps:${coords.latitude.toFixed(2)},${coords.longitude.toFixed(2)}`
+      ? `gps:${minimizeCoordinate(coords.latitude).toFixed(2)},${minimizeCoordinate(coords.longitude).toFixed(2)}`
       : `city:${context.city.toLowerCase()}`;
   return JSON.stringify({
     loc: locationPart,
@@ -120,7 +120,12 @@ export function buildLocationRequestPayload(
   coords: Coordinates | null
 ): { city?: string; coordinates?: Coordinates } {
   if (mode === 'gps' && coords) {
-    return { coordinates: coords };
+    return {
+      coordinates: {
+        latitude: minimizeCoordinate(coords.latitude),
+        longitude: minimizeCoordinate(coords.longitude),
+      },
+    };
   }
   return { city: manualCity || DEFAULT_CONTEXT.city };
 }
@@ -431,10 +436,10 @@ export function useAirQualityDashboard() {
     if (isManual) setErrorNotice(null);
 
     try {
-      const params =
-        activeMode === 'gps' && activeCoords
-          ? `lat=${encodeURIComponent(activeCoords.latitude)}&lon=${encodeURIComponent(activeCoords.longitude)}`
-          : `city=${encodeURIComponent(activeCity)}`;
+      const { coordinates, city } = buildLocationRequestPayload(activeMode, activeCity, activeCoords);
+      const params = coordinates
+        ? `lat=${coordinates.latitude}&lon=${coordinates.longitude}`
+        : `city=${encodeURIComponent(city ?? DEFAULT_CONTEXT.city)}`;
       const freshParam = isManual ? '&fresh=1' : '';
       const response = await fetch(`/api/aqi?${params}${freshParam}`, {
         signal: controller.signal,

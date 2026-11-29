@@ -31,7 +31,7 @@ export const LocationQuickBar: React.FC<LocationQuickBarProps> = ({
                 : 'bg-teal-50 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400 border-teal-100 dark:border-teal-900'
             }`}
           >
-            <Radio className={`w-4 h-4 ${isLocating ? 'animate-pulse' : ''}`} aria-hidden="true" />
+            <Radio className={`w-4 h-4 ${isLocating ? 'motion-safe:animate-pulse' : ''}`} aria-hidden="true" />
           </div>
           <div>
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -69,10 +69,10 @@ export const LocationQuickBar: React.FC<LocationQuickBarProps> = ({
           className={`inline-flex items-center justify-center space-x-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold transition-all self-start sm:self-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 disabled:opacity-60 ${
             isLiveLocationActive
               ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 ring-1 ring-emerald-500/30'
-              : 'border-slate-300 dark:border-slate-700 bg-slate-900 dark:bg-teal-600 text-white hover:bg-slate-800 dark:hover:bg-teal-500 shadow-sm'
+              : 'border-slate-300 dark:border-slate-700 bg-slate-900 dark:bg-teal-700 text-white hover:bg-slate-800 dark:hover:bg-teal-800 shadow-sm'
           }`}
         >
-          <LocateFixed className={`w-3.5 h-3.5 ${isLocating ? 'animate-spin' : ''}`} aria-hidden="true" />
+          <LocateFixed className={`w-3.5 h-3.5 ${isLocating ? 'motion-safe:animate-spin' : ''}`} aria-hidden="true" />
           <span>
             {isLocating
               ? 'Detecting Live Location...'

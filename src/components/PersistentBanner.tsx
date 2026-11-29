@@ -62,7 +62,7 @@ export const PersistentBanner: React.FC<PersistentBannerProps> = ({
           <span className="relative flex h-2 w-2">
             {airQuality.observationType === 'station_observation' && (
               <span
-                className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75"
+                className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full opacity-75"
                 style={{ backgroundColor: theme.hex }}
               />
             )}
@@ -131,7 +131,7 @@ export const PersistentBanner: React.FC<PersistentBannerProps> = ({
             <RefreshCw
               className={`w-3 h-3 ${
                 isLoading
-                  ? 'animate-spin text-teal-600 dark:text-teal-400'
+                  ? 'motion-safe:animate-spin text-teal-600 dark:text-teal-400'
                   : 'text-slate-700 dark:text-slate-200'
               }`}
               aria-hidden="true"

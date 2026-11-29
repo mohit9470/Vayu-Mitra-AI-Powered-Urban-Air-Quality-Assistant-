@@ -78,7 +78,7 @@ export const TactileButton: React.FC<TactileButtonProps> = ({
   let variantStyles = '';
   if (variant === 'primary') {
     variantStyles =
-      'bg-slate-900 dark:bg-teal-600 text-white border border-slate-800 dark:border-teal-700 shadow-[0_4px_0_#020617,0_8px_16px_-2px_rgba(15,23,42,0.25)] dark:shadow-[0_4px_0_#0f766e,0_8px_16px_-2px_rgba(13,148,136,0.25)] active:translate-y-[3px] active:shadow-[0_1px_0_#020617,0_2px_4px_rgba(15,23,42,0.15)]';
+      'bg-slate-900 dark:bg-teal-700 text-white border border-slate-800 dark:border-teal-700 shadow-[0_4px_0_#020617,0_8px_16px_-2px_rgba(15,23,42,0.25)] dark:shadow-[0_4px_0_#0f766e,0_8px_16px_-2px_rgba(13,148,136,0.25)] active:translate-y-[3px] active:shadow-[0_1px_0_#020617,0_2px_4px_rgba(15,23,42,0.15)]';
   } else if (variant === 'telemetry') {
     variantStyles =
       'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 shadow-[0_3px_0_#cbd5e1,0_6px_12px_-2px_rgba(15,23,42,0.08)] dark:shadow-[0_3px_0_#334155,0_6px_12px_-2px_rgba(0,0,0,0.3)] active:translate-y-[2px] active:shadow-[0_1px_0_#cbd5e1,0_2px_4px_rgba(15,23,42,0.05)]';

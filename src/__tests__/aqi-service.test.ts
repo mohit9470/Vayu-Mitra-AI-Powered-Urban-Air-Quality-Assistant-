@@ -4,10 +4,10 @@ import {
   clearAQICache,
   parseWAQITimestamp,
   calculateIndianAQI,
-  minimizeCoordinate,
 } from '../lib/aqi-service';
 import {
-  getAQICategory,
+  getCPCBCategory,
+  minimizeCoordinate,
   getBandForReading,
   getCategoryForScale,
   getWhoComparison,
@@ -33,8 +33,8 @@ describe('AQI Service, Provenance, Scales & Caching', () => {
   });
 
   it('distinguishes CPCB and US EPA AQI categories and normalized risk bands', () => {
-    expect(getAQICategory(35)).toBe('Good');
-    expect(getAQICategory(85)).toBe('Satisfactory');
+    expect(getCPCBCategory(35)).toBe('Good');
+    expect(getCPCBCategory(85)).toBe('Satisfactory');
     expect(getCategoryForScale(160, 'indian_cpcb')).toBe('Moderate');
     expect(getCategoryForScale(160, 'us_epa')).toBe('Unhealthy');
     expect(getBandForReading(160, 'us_epa')).toBe('unhealthy');
@@ -193,7 +193,7 @@ describe('AQI Service, Provenance, Scales & Caching', () => {
     );
 
     const p1 = getAirQuality({ lat: 19.0661, lon: 72.8689 });
-    const p2 = getAirQuality({ lat: 19.0749, lon: 72.8712 }); // Rounds to identical 19.07, 72.87
+    const p2 = getAirQuality({ lat: 19.0749, lon: 72.8712, forceRefresh: true }); // Rounds to identical 19.07, 72.87
     expect(minimizeCoordinate(19.0661)).toBe(19.07);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
@@ -217,6 +217,15 @@ describe('AQI Service, Provenance, Scales & Caching', () => {
     vi.advanceTimersByTime(61_000);
     await getAirQuality('Bengaluru');
     expect(failSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses fallback when the provider reports impossible PM concentrations', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+      current: { time: '2026-11-29T07:00', pm2_5: -4, pm10: -2 },
+    }));
+    const reading = await getAirQuality({ lat: 26.91, lon: 75.79 });
+    expect(reading.observationType).toBe('unavailable');
+    expect(reading.aqi).toBeNull();
   });
 
   it('omits synthetic Delhi distance for unmatched cities, keeps exact/alias lookup only, and preserves real GPS reference distance', async () => {

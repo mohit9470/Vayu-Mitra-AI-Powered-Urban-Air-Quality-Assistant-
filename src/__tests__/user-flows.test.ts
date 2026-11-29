@@ -6,7 +6,7 @@ import { clearAQICache } from '../lib/aqi-service';
 import { clearRateLimits } from '../lib/rate-limit';
 import {
   AQI_PALETTE,
-  getAQICategory,
+  getCPCBCategory,
   getAQITheme,
   getBandForReading,
   getCategoryForScale,
@@ -81,7 +81,7 @@ describe('Normal User Flows & Edge Cases', () => {
   it('provides valid light and dark mode palette classes across CPCB and US EPA categories', () => {
     const sampleAQIs = [20, 80, 150, 250, 350, 460];
     for (const aqi of sampleAQIs) {
-      const cpcbCat = getAQICategory(aqi);
+      const cpcbCat = getCPCBCategory(aqi);
       const epaCat = getCategoryForScale(aqi, 'us_epa');
       for (const cat of [cpcbCat, epaCat]) {
         const theme = getAQITheme(cat);

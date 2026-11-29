@@ -68,8 +68,7 @@ export const ForecastSparkline: React.FC<ForecastSparklineProps> = ({ airQuality
             </div>
 
             <span
-              className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full border bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700"
-              style={{ color: activeTheme.hex }}
+              className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${activeTheme.pillBg} ${activeTheme.pillText} ${activeTheme.pillBorder}`}
             >
               {activeItem.category}
             </span>
@@ -103,11 +102,6 @@ export const ForecastSparkline: React.FC<ForecastSparklineProps> = ({ airQuality
                   key={`${item.isoTime ?? item.hour}-${idx}`}
                   type="button"
                   aria-pressed={isHovered}
-                  aria-label={
-                    hasValue
-                      ? `${item.displayTime}: Estimated PM AQI ${item.aqi}, ${item.category}`
-                      : `${item.displayTime}: Forecast data unavailable`
-                  }
                   onMouseEnter={() => setHoveredIndex(idx)}
                   onFocus={() => setHoveredIndex(idx)}
                   onClick={() => setHoveredIndex(idx)}
@@ -127,6 +121,7 @@ export const ForecastSparkline: React.FC<ForecastSparklineProps> = ({ airQuality
                     />
                   ) : (
                     <div
+                      aria-hidden="true"
                       className={`w-full h-7 rounded-t-md border border-dashed flex items-center justify-center text-[10px] font-mono ${
                         isHovered
                           ? 'border-teal-500 text-teal-600 dark:text-teal-300 bg-teal-50/40 dark:bg-teal-950/30'
@@ -144,6 +139,11 @@ export const ForecastSparkline: React.FC<ForecastSparklineProps> = ({ airQuality
                       {shortDate}
                     </span>
                   )}
+                  <span className="sr-only">
+                    {hasValue
+                      ? `IST, estimated PM AQI ${item.aqi}, ${item.category}`
+                      : 'IST, forecast data unavailable'}
+                  </span>
                 </button>
               );
             })}

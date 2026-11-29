@@ -304,6 +304,29 @@ try {
   await page.getByText(/Location permission was denied/i).waitFor({ timeout: 5000 });
   await page.getByText('Plan for Delhi').waitFor({ timeout: 5000 });
 
+  const skipLink = page.getByRole('link', { name: 'Skip to main content' });
+  await skipLink.focus();
+  await skipLink.press('Enter');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'dashboard-main');
+
+  const sensitiveGroups = page.getByRole('group', { name: 'Vulnerable population groups' });
+  const children = sensitiveGroups.getByRole('radio', { name: 'Children & Infants' });
+  const olderAdults = sensitiveGroups.getByRole('radio', { name: 'Elderly Citizens' });
+  assert.ok(await children.isChecked());
+  await children.focus();
+  await children.press('ArrowRight');
+  assert.ok(await olderAdults.isChecked());
+  await page.getByText(/Older adults face higher cardiopulmonary vulnerability/i).waitFor();
+
+  const actionFilters = page.getByRole('group', { name: 'Filter action recommendations by category' });
+  const indoorFilter = actionFilters.getByRole('button', { name: 'Indoor Hacks' });
+  const outdoorCard = page.getByRole('heading', { name: 'Outdoor guidance (Delhi)' });
+  await indoorFilter.press('Space');
+  assert.equal(await indoorFilter.getAttribute('aria-pressed'), 'true');
+  assert.equal(await outdoorCard.count(), 0);
+  await actionFilters.getByRole('button', { name: /All Actions/ }).press('Enter');
+  await outdoorCard.waitFor();
+
   // Toggle theme to light cleanly
   await page.getByRole('button', { name: /Switch to light mode/i }).click();
   const isDarkAfterToggle = await page.evaluate(() => document.documentElement.classList.contains('dark'));
